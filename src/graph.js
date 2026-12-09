@@ -263,15 +263,17 @@ function elabScope(R, work, sc, ctx, goal, deferred) {
             const hole = newMeta(Sort(META_SORT), ctx2, { name: 'body', opaque: true });
             NR.term = mkPi(xs, hole); NR.type = newMeta(Sort(META_SORT + 1), ctx, { name: 'sort' });
             R.typeNodes.push(NR);
+            sortConstraint(NR, sc.id, n.id);
             deferred.push({ scopeId: n.scope, ctx: ctx2, goal: Sort(META_SORT), holeId: getAppFn(hole).id });
           }
           NR.binders = xs;
           break;
         }
         case 'arrow': {
-          const a = feed(0, Sort(META_SORT), 'from'), b = feed(1, Sort(META_SORT), 'to');
+          const a = feed(0, Sort(META_SORT), 'A'), b = feed(1, Sort(META_SORT), 'B');
           NR.term = Pi('_', a, b); NR.type = newMeta(Sort(META_SORT + 1), ctx, { name: 'sort' });
           R.typeNodes.push(NR);
+          sortConstraint(NR, sc.id, n.id);
           break;
         }
         case 'goal': {
@@ -288,6 +290,13 @@ function elabScope(R, work, sc, ctx, goal, deferred) {
   }
   if (!result) result = newMeta(goal, ctx, { name: 'goal', opaque: true });
   return result;
+}
+// A type builder's output is a type, so its own type is *some sort*: never a
+// proposition or data type. (Postponed: the exact sort is known once filled.)
+function sortConstraint(NR, scopeId, nodeId) {
+  CURRENT_ORIGIN = { scope: scopeId, node: nodeId, slot: 0 };
+  try { isDefEq(NR.type, Sort(META_SORT), true) } catch (e) { }
+  CURRENT_ORIGIN = null;
 }
 function finalize(R, params, body) {
   const work = R.work;

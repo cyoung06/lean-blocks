@@ -118,7 +118,9 @@ function tileEl(parent, dt, x, y, w, h, opts = {}) {
 // MOLD of that type's shape: the shape its proofs/values will have.
 function sortOf(t) { try { const w = whnf(instMV(t)); return w.t === 'sort' ? w.l : null } catch (e) { return null } }
 function outShape(NR) {
-  const lvl = NR && NR.typeF ? sortOf(NR.typeF) : null;
+  let lvl = NR && NR.typeF ? sortOf(NR.typeF) : null;
+  // type builders always produce a type, even before their sockets are filled
+  if (lvl === null && NR && NR.node && (NR.node.kind === 'arrow' || NR.node.kind === 'pi')) lvl = 0;
   if (lvl !== null && NR.term) {
     const term = safe(() => betaAll(instMV(NR.term)));
     if (term) return { dt: dtree(term), mold: true, label: (lvl === 0 ? 'statement ' : 'type ') + pp(term) };
@@ -403,11 +405,11 @@ function drawNode(gN, n, NR) {
     const takesType = Sk && Sk.domF && sortOf(Sk.domF) !== null;
     if (takesType) {
       const srcNR = filled ? S.R.nodes.get(S.scope + '/' + n.inputs[i]) : null;
-      const sdt = srcNR ? outShape(srcNR).dt : dt;
+      const sdt = srcNR ? outShape(srcNR).dt : '?statement';
       moldEl(sg, sdt, 0, 0, ...gsize(sdt), { fill: filled ? col(sdt) + '22' : '#f8faff', stroke: filled ? col(sdt) : '#93a7c0' });
     } else
     tileEl(sg, dt, 0, 0, gw, gh, { fill: filled ? c + '48' : auto ? c + '1c' : '#f8faff', stroke: filled || auto ? c : '#93a7c0' });
-    const sortLbl = Sk && Sk.domF && sortOf(Sk.domF) !== null ? (sortOf(Sk.domF) === 0 ? 'a statement' : sortOf(Sk.domF) === 1 ? 'a type' : 'a statement or type') : null;
+    const sortLbl = Sk && Sk.domF && sortOf(Sk.domF) !== null ? (sortOf(Sk.domF) === 0 ? 'statement' : sortOf(Sk.domF) === 1 ? 'type' : 'statement') : null;
     const label = (Sk ? (Sk.name && Sk.name !== '_' && Sk.name !== 'goal' ? Sk.name + (Sk.pinned ? ' := ' : ' : ') : (Sk.pinned ? ':= ' : '')) + (Sk.pinned ? pp(Sk.pinned) : sortLbl ? sortLbl : Sk.domF ? pp(Sk.domF) : '?') : '');
     const lt = el('text', { class: 'slabel' + (Sk && Sk.status === 'error' ? ' err' : ''), x: cx, y: cy + 33 }, g); lt.textContent = shorten(label, 19);
     el('title', {}, sg).textContent = label + (Sk && Sk.msg ? '\n\n' + Sk.msg : '') + (filled ? '\n(drag to detach)' : auto ? '\n(filled in automatically: the rest of the graph forces this value)' : '\n(click for suggestions)');
