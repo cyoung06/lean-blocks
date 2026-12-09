@@ -2311,7 +2311,11 @@ function outShape(NR) {
   if (lvl === null && NR && NR.node && (NR.node.kind === 'arrow' || NR.node.kind === 'pi')) lvl = 0;
   if (lvl !== null && NR.term) {
     const term = safe(() => betaAll(instMV(NR.term)));
-    if (term) return { dt: dtree(term), mold: true, label: (lvl === 0 ? 'statement ' : 'type ') + pp(term) };
+    if (term) {
+      // which rung of the ladder: a statement (in Prop), a data type (in Type), or a sort (a type of types)
+      const kind = term.t === 'sort' ? 'sort' : lvl === 0 ? 'prop' : 'data';
+      return { dt: dtree(term), mold: true, kind, label: { prop: 'statement ', data: 'type ', sort: 'sort ' }[kind] + pp(term) };
+    }
   }
   return { dt: dtree(NR && NR.typeF), mold: false, label: NR && NR.typeF ? pp(NR.typeF) : '?' };
 }
@@ -2351,18 +2355,23 @@ function fieldNames(ctorName) {
   }
   return out;
 }
+// kind: 'prop' (statement) = one inner line · 'data' (data type) = dotted inner
+// line · 'sort' (type of types) = double outline. One rung up = one more ring.
 function moldEl(parent, dt, x, y, w, h, opts = {}) {
-  const c = opts.stroke || col(dt);
-  const g = el('g', { class: 'mold' }, parent);
+  const c = opts.stroke || col(dt), kind = opts.kind || 'prop';
+  const g = el('g', { class: 'mold mold-' + kind }, parent);
   const outer = el('path', { d: glyph(dt, x, y, w, h), class: 'tile', fill: opts.fill || '#ffffff', stroke: c, 'stroke-width': 2 }, g);
-  el('path', { d: glyph(dt, x, y, w * .74, h * .7), fill: 'none', stroke: c, 'stroke-width': 1, opacity: .55, 'stroke-linejoin': 'round', 'pointer-events': 'none' }, g);
+  const ring = (k, attrs) => el('path', { d: glyph(dt, x, y, w * k, h * k), fill: 'none', stroke: c, 'stroke-linejoin': 'round', 'pointer-events': 'none', ...attrs }, g);
+  if (kind === 'sort') { ring(.86, { 'stroke-width': 1.6 }); ring(.62, { 'stroke-width': 1, opacity: .55, 'stroke-dasharray': '2 2' }) }
+  else if (kind === 'data') ring(.72, { 'stroke-width': 1.1, opacity: .7, 'stroke-dasharray': '2 2' });
+  else ring(.72, { 'stroke-width': 1, opacity: .55 });
   if (unknownT(dt)) ANIM.push([outer, dt, x, y, w, h]);
   return outer;
 }
 function miniGlyph(dt, size = 22, mold = false) {
   if (mold) {
     const sv = el('svg', { width: size + 4, height: size + 4, viewBox: `0 0 ${size + 4} ${size + 4}` });
-    moldEl(sv, dt, (size + 4) / 2, (size + 4) / 2, size * .82, size * .82);
+    moldEl(sv, dt, (size + 4) / 2, (size + 4) / 2, size * .82, size * .82, { kind: mold === true ? 'prop' : mold });
     return sv;
   }
   const s = el('svg', { width: size + 4, height: size + 4, viewBox: `0 0 ${size + 4} ${size + 4}` });
@@ -2629,8 +2638,9 @@ function drawNode(gN, n, NR) {
     const takesType = Sk && Sk.domF && sortOf(Sk.domF) !== null;
     if (takesType) {
       const srcNR = filled ? S.R.nodes.get(S.scope + '/' + n.inputs[i]) : null;
-      const sdt = srcNR ? outShape(srcNR).dt : '?statement';
-      moldEl(sg, sdt, 0, 0, ...gsize(sdt), { fill: filled ? col(sdt) + '22' : '#f8faff', stroke: filled ? col(sdt) : '#93a7c0' });
+      const sshp = srcNR ? outShape(srcNR) : null, sdt = sshp ? sshp.dt : '?statement';
+      const want = sortOf(Sk.domF), skind = sshp ? (sshp.kind || 'prop') : want === 0 ? 'prop' : want === 1 ? 'data' : 'prop';
+      moldEl(sg, sdt, 0, 0, ...gsize(sdt), { fill: filled ? col(sdt) + '22' : '#f8faff', stroke: filled ? col(sdt) : '#93a7c0', kind: skind });
     } else
     tileEl(sg, dt, 0, 0, gw, gh, { fill: filled ? c + '48' : auto ? c + '1c' : '#f8faff', stroke: filled || auto ? c : '#93a7c0' });
     const sortLbl = Sk && Sk.domF && sortOf(Sk.domF) !== null ? (sortOf(Sk.domF) === 0 ? 'statement' : sortOf(Sk.domF) === 1 ? 'type' : 'statement') : null;
@@ -2670,9 +2680,9 @@ function drawNode(gN, n, NR) {
     const oy = H + oh / 2 - 8;
     const og = el('g', { class: 'out' + (shp.mold ? ' is-mold' : ''), 'data-out': n.id, transform: `translate(${W / 2},${oy})` }, g);
     el('rect', { x: -ow / 2 - 6, y: -oh / 2 - 4, width: ow + 12, height: oh + 8, fill: 'transparent' }, og);
-    const t = shp.mold ? moldEl(og, dt, 0, 0, ow, oh) : tileEl(og, dt, 0, 0, ow, oh);
+    const t = shp.mold ? moldEl(og, dt, 0, 0, ow, oh, { kind: shp.kind }) : tileEl(og, dt, 0, 0, ow, oh);
     if (S.pick === n.id) { t.setAttribute('stroke-width', 3.2); t.setAttribute('stroke', '#2d5e96') }
-    el('title', {}, og).textContent = shp.label + (shp.mold ? '\n(a statement: hollow = the type itself, solid = a proof of it)' : '') + '\n(drag into a socket)';
+    el('title', {}, og).textContent = shp.label + (shp.mold ? { prop: '\n(a statement: hollow = the type itself, solid = a proof of it)', data: '\n(a data type: hollow = the type itself, solid = a value of it)', sort: '\n(a sort: a type of types; double ring = one level higher)' }[shp.kind] : '') + '\n(drag into a socket)';
     const ol = el('text', { class: 'olabel', x: W / 2, y: oy + oh / 2 + 14 }, g); ol.textContent = shorten(shp.label, 44);
     geo.out = { x: n.x + W / 2, y: n.y + oy, w: ow, h: oh };
     // part handles: drag one to use just that part of the output
@@ -3184,15 +3194,15 @@ function renderPalette() {
     if (g.children.length > 1) box.append(g);
   }
   const bg = h('div', { class: 'group' }, h('h3', {}, 'Builders'));
-  [[{ kind: 'lam' }, 'function  fun x ↦ …', 'a function = a proof of A → B (opens a scope)', ['λ', '?', '?']], [{ kind: 'pi' }, 'type  (x : A) → B', 'builds the TYPE (statement), not a function', ['Π', '?', '?']], [{ kind: 'arrow' }, 'type  A → B', 'builds the TYPE (statement), not a function', ['Π', '?', '?']], [{ kind: 'sort', ref: { s: 0 } }, 'Prop', 'the sort of propositions', 'Prop'], [{ kind: 'sort', ref: { s: 1 } }, 'Type', 'the sort of data types', 'Type']]
-    .forEach(([it, l, ty, dt]) => { if (match(l)) bg.append(item(it, l, ty, dt)) });
+  [[{ kind: 'lam' }, 'function  fun x ↦ …', 'a function = a proof of A → B (opens a scope)', ['λ', '?', '?']], [{ kind: 'pi' }, 'type  (x : A) → B', 'builds the TYPE (statement), not a function', ['Π', '?', '?']], [{ kind: 'arrow' }, 'type  A → B', 'builds the TYPE (statement), not a function', ['Π', '?', '?']], [{ kind: 'sort', ref: { s: 0 } }, 'Prop', 'the sort of statements (a type of types)', 'Prop'], [{ kind: 'sort', ref: { s: 1 } }, 'Type', 'the sort of data types (a type of types)', 'Type']]
+    .forEach(([it, l, ty, dt]) => { if (match(l)) bg.append(item(it, l, ty, dt, '', it.kind === 'sort' ? 'sort' : false)) });
   if (bg.children.length > 1) box.append(bg);
   const groups = [['Types', x => x.kind === 'ind'], ['Constructors', x => x.kind === 'ctor'], ['Definitions', x => x.kind === 'def' && !x.generated], ['Theorems', x => x.kind === 'thm' || x.kind === 'axiom'], ['Eliminators', x => x.kind === 'rec' || x.generated]];
   for (const [title, f] of groups) {
     const g = h('div', { class: 'group' }, h('h3', {}, title));
     const ds = ENV.list.filter(x => f(x) && declAllowed(x, d) && match(dispName(x.name)));
     if (title === 'Theorems') ds.reverse();
-    for (const x of ds) { const rt = resultType(x.type), isT = sortOf(rt) !== null; g.append(item({ kind: 'const', ref: { c: x.name } }, dispName(x.name), pp(x.type), isT ? dispName(x.name) : dtree(rt), '', isT)) }
+    for (const x of ds) { const rt = resultType(x.type), lv = sortOf(rt); g.append(item({ kind: 'const', ref: { c: x.name } }, dispName(x.name), pp(x.type), lv !== null ? dispName(x.name) : dtree(rt), '', lv === null ? false : lv === 0 ? 'prop' : 'data')) }
     if (ds.length) box.append(g);
   }
 }
