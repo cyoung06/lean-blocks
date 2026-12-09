@@ -324,8 +324,8 @@ function nodeTitle(n) {
   switch (n.kind) {
     case 'head': if (n.head.c !== undefined) return dispName(n.head.c); if (n.head.l !== undefined) { const x = S.R?.locals.get(n.head.l); return x ? local(x.id).name : n.head.l } return n.head.s === 0 ? 'Prop' : n.head.s === 1 ? 'Type' : 'Type ' + (n.head.s - 1);
     case 'lam': return 'fun ' + n.names.join(' ') + ' ↦';
-    case 'pi': return '(' + n.names.join(' ') + ' : _) → _';
-    case 'arrow': return 'A → B';
+    case 'pi': return 'type (' + n.names.join(' ') + ' : _) → _';
+    case 'arrow': return 'type A → B';
     case 'goal': return S.scope === 's0' ? '⊢ result' : '⊢ body';
   }
   return n.kind;
@@ -496,6 +496,9 @@ function connect(destId, slot, srcId) {
     if (res.why === 'value' && Sk0 && Sk0.pinned) msg = `The type ${pp(Sk0.domF)} fits, but the blocks already wired below need this to be exactly\n  ${pp(Sk0.pinned)}\nand this block is\n  ${pp(SN.term)}`;
     else if (res.why === 'value') { const o = res.other, ON = o && S.R.nodes.get(o.scope + '/' + o.node); msg = `The type fits, but this value would break the wire into ${ON ? nodeTitle(ON.node) : 'another block'}${o && ON?.sockets[o.slot]?.name ? "'s socket " + ON.sockets[o.slot].name : ''}:\n` + (res.msg || '') }
     else msg = res.msg || `expected\n  ${Sk0 && Sk0.domF ? pp(Sk0.domF) : '?'}\nbut this block gives\n  ${SN && SN.typeF ? pp(SN.typeF) : '?'}`;
+    const srcNode = findNode(srcId);
+    let wantsFn = false; try { wantsFn = Sk0 && Sk0.domF && whnf(instMV(Sk0.dom)).t === 'pi' } catch (e) { }
+    if (srcNode && (srcNode.kind === 'arrow' || srcNode.kind === 'pi') && wantsFn) msg = `This block builds the TYPE ${SN && SN.term ? pp(SN.term) : 'A → B'}, not a function of that type.\nTo give a function (a proof of an implication), use a "fun x ↦" block.`;
     S.compat = null; S.pick = null; renderAll();
     toast("Doesn't fit here:\n" + msg, 'bad');
     return false;
@@ -836,7 +839,7 @@ function renderPalette() {
     if (g.children.length > 1) box.append(g);
   }
   const bg = h('div', { class: 'group' }, h('h3', {}, 'Builders'));
-  [[{ kind: 'lam' }, 'fun x ↦ …', 'make a function (opens a scope)', ['λ', '?', '?']], [{ kind: 'pi' }, '(x : A) → B', 'dependent function type', ['Π', '?', '?']], [{ kind: 'arrow' }, 'A → B', 'function type', ['Π', '?', '?']], [{ kind: 'sort', ref: { s: 0 } }, 'Prop', 'the sort of propositions', 'Prop'], [{ kind: 'sort', ref: { s: 1 } }, 'Type', 'the sort of data types', 'Type']]
+  [[{ kind: 'lam' }, 'function  fun x ↦ …', 'a function = a proof of A → B (opens a scope)', ['λ', '?', '?']], [{ kind: 'pi' }, 'type  (x : A) → B', 'builds the TYPE (statement), not a function', ['Π', '?', '?']], [{ kind: 'arrow' }, 'type  A → B', 'builds the TYPE (statement), not a function', ['Π', '?', '?']], [{ kind: 'sort', ref: { s: 0 } }, 'Prop', 'the sort of propositions', 'Prop'], [{ kind: 'sort', ref: { s: 1 } }, 'Type', 'the sort of data types', 'Type']]
     .forEach(([it, l, ty, dt]) => { if (match(l)) bg.append(item(it, l, ty, dt)) });
   if (bg.children.length > 1) box.append(bg);
   const groups = [['Types', x => x.kind === 'ind'], ['Constructors', x => x.kind === 'ctor'], ['Definitions', x => x.kind === 'def' && !x.generated], ['Theorems', x => x.kind === 'thm' || x.kind === 'axiom'], ['Eliminators', x => x.kind === 'rec' || x.generated]];

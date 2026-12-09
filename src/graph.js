@@ -384,11 +384,11 @@ function suggestFor(R, scopeId, nodeId, slot, limit = 40) {
   if (w && w.t === 'pi') {
     const names = []; let t = w;
     while (t.t === 'pi' && names.length < 6) { names.push(t.name && t.name !== '_' ? t.name : ['x', 'h', 'y', 'g'][names.length] || 'x'); t = instantiate(t.body, newFVar(t.name, t.dom)); t = t.t === 'pi' ? t : safe(() => whnf(instMV(t))) || t }
-    builders.push({ kind: 'lam', names, label: 'fun ' + names.join(' ') + ' ↦', exact: true, builder: true });
+    builders.push({ kind: 'lam', names, label: 'function fun ' + names.join(' ') + ' ↦', exact: true, builder: true });
   }
   if (w && w.t === 'sort') {
-    builders.push({ kind: 'arrow', label: 'A → B', exact: true, builder: true });
-    builders.push({ kind: 'pi', names: ['x'], label: '(x : A) → B', exact: true, builder: true });
+    builders.push({ kind: 'arrow', label: 'type A → B', exact: true, builder: true });
+    builders.push({ kind: 'pi', names: ['x'], label: 'type (x : A) → B', exact: true, builder: true });
     for (const l of [0, 1]) if (l + 1 <= w.l) builders.push({ kind: 'sort', ref: { s: l }, label: l ? 'Type' : 'Prop', exact: true, arity: 0 });
   }
   out.sort((a, b) => (b.exact - a.exact) || (a.generic - b.generic) || ((b.local || 0) - (a.local || 0)));
