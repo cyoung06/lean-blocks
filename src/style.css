@@ -148,3 +148,7 @@ button.on{background:#e1ebf7;border-color:#93abc8;color:#2f5687}
 .node.f-weak .out .tile{stroke:#7fb79f!important;stroke-dasharray:3 2}
 .node.f-weak{opacity:.75}
 .out.is-mold:hover .tile{stroke-width:3}
+.part{cursor:grab}
+.partbg{fill:#fff;stroke:#c3cede;stroke-dasharray:2 2}
+.part:hover .partbg{stroke:#4f7aa8;stroke-dasharray:none}
+.partlink{stroke:#c3cede;stroke-width:1.2;stroke-dasharray:2 3;fill:none;pointer-events:none}

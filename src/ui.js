@@ -127,6 +127,19 @@ function outShape(NR) {
   }
   return { dt: dtree(NR && NR.typeF), mold: false, label: NR && NR.typeF ? pp(NR.typeF) : '?' };
 }
+// The extractable parts of a block's output (generated projections of
+// single-constructor types, also through definitions like Prime → And).
+function partsOf(NR) {
+  if (!NR || !NR.typeF || !NR.term || NR.error) return [];
+  let w; try { w = whnf(instMV(NR.typeF)) } catch (e) { return [] }
+  const h = getAppFn(w); if (h.t !== 'const') return [];
+  const d = ENV.get(h.n); if (!d || !d.parts || !d.parts.length) return [];
+  const args = getAppArgs(w);
+  return d.parts.filter(p => declAllowed(ENV.get(p.name), curDecl())).map(p => {
+    let ty = null; try { ty = betaAll(instMV(inferType(mkApps(Const(p.name), [...args, NR.term])))) } catch (e) { }
+    return { ...p, ty };
+  }).filter(p => p.ty);
+}
 function moldEl(parent, dt, x, y, w, h, opts = {}) {
   const c = opts.stroke || col(dt);
   const g = el('g', { class: 'mold' }, parent);
@@ -451,6 +464,15 @@ function drawNode(gN, n, NR) {
     el('title', {}, og).textContent = shp.label + (shp.mold ? '\n(a statement: hollow = the type itself, solid = a proof of it)' : '') + '\n(drag into a socket)';
     const ol = el('text', { class: 'olabel', x: W / 2, y: oy + oh / 2 + 14 }, g); ol.textContent = shorten(shp.label, 44);
     geo.out = { x: n.x + W / 2, y: n.y + oy, w: ow, h: oh };
+    // part handles: drag one to use just that part of the output
+    if (!shp.mold && editable()) partsOf(NR).forEach((p, i) => {
+      const pdt = dtree(p.ty), px = W / 2 + ow / 2 + 22 + i * 34;
+      el('path', { d: `M${W / 2 + ow / 2 + 2} ${oy} L${px - 12} ${oy}`, class: 'partlink' }, g);
+      const pg = el('g', { class: 'part', 'data-part': n.id + ':' + p.name, transform: `translate(${px},${oy})` }, g);
+      el('rect', { x: -15, y: -15, width: 30, height: 30, rx: 6, class: 'partbg' }, pg);
+      tileEl(pg, pdt, 0, 0, 22, 20);
+      el('title', {}, pg).textContent = `part ${p.k + 1}: ${pp(p.ty)}\n(drag into a socket to use just this part)`;
+    });
   }
   S.geom.set(n.id, geo);
 }
@@ -667,8 +689,17 @@ function onPointerDown(e) {
   if (e.button !== 0) return;
   const t = e.target;
   if (t.closest('[data-ctl]')) return;
-  const out = t.closest('[data-out]'), sock = t.closest('[data-socket]'), grab = t.closest('[data-grab]');
+  const out = t.closest('[data-out]'), sock = t.closest('[data-socket]'), grab = t.closest('[data-grab]'), part = t.closest('[data-part]');
   const p = toWorld(e);
+  if (part && editable()) {
+    const cut = part.dataset.part.indexOf(':'), srcId = part.dataset.part.slice(0, cut), pname = part.dataset.part.slice(cut + 1);
+    const src = findNode(srcId); if (!src) return;
+    const pn = makeNode({ kind: 'const', ref: { c: pname }, arity: 1 }, src.x + nodeWidth(src) / 2 + 60, src.y + nodeHeight(src) + 120);
+    pn.inputs[0] = srcId;
+    refresh();
+    startWire(pn.id, e, false); DRAG.auto = pn.id;
+    $('svg').setPointerCapture(e.pointerId); e.preventDefault(); return;
+  }
   if (out && editable()) startWire(out.dataset.out, e, false);
   else if (sock) DRAG = { type: 'socket', id: sock.dataset.socket, slot: +sock.dataset.slot, sx: e.clientX, sy: e.clientY, moved: false };
   else if (grab) { const n = findNode(grab.dataset.grab); DRAG = { type: 'move', n, ox: n.x - p.x, oy: n.y - p.y, sx: e.clientX, sy: e.clientY, moved: false } }
@@ -721,6 +752,7 @@ function onPointerUp(e) {
     }
     case 'wire': {
       D.path?.remove();
+      if (!D.moved && D.auto) { S.sel = { type: 'node', id: D.auto }; cancelPick(); renderAll(); toast('Part taken out as its own block.', ''); break }
       if (!D.moved) {
         if (S.sel && S.sel.type === 'socket' && S.fits && S.fits.dest === S.sel.id && S.fits.slot === S.sel.slot && ['visible', 'unfold', 'wild'].includes(S.fits.map.get(D.src))) { connect(S.sel.id, S.sel.slot, D.src); break }
         if (S.pick === D.src) { cancelPick(); renderCanvas(); break } // second click on the same output disarms
@@ -728,6 +760,12 @@ function onPointerUp(e) {
       }
       const tgt = socketAt(p);
       S.compat = null;
+      if (D.auto) { // a part was dragged: keep its projection block only if it got connected
+        const ok = tgt && !findNode(tgt.id).inputs[tgt.slot] && connect(tgt.id, tgt.slot, D.src);
+        if (!ok) { removeNodes(curWork(), curScope(), new Set([D.auto])); refresh() }
+        else { const an = findNode(D.auto); if (an) { placeAbove(an, tgt.id, tgt.slot); renderAll(); saveStore() } }
+        break;
+      }
       if (tgt && !findNode(tgt.id).inputs[tgt.slot]) { if (!connect(tgt.id, tgt.slot, D.src) && D.detached) refresh() }
       else if (tgt) { if (D.detached) refresh(); else renderAll(); toast('That socket is already connected. Drag its wire away first.', 'bad') }
       else if (D.detached) { refresh(); toast('Wire removed.', '') }

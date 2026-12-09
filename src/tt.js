@@ -653,6 +653,35 @@ function addInductive(spec, src) {
   const coVal = mkLam(coBinders, mkApps(Const(recName), [...params, motive, ...adapted, ...idx, major]), coBi);
   const coType = mkPi(coBinders, mkApps(motive, [...idx, major]), coBi);
   ENV.add({ name: name + '.casesOn', kind: 'def', type: coType, value: coVal, height: 1, src, generated: true });
+  // Projections ("parts") for single-constructor, non-indexed types: part k of t
+  // is casesOn t (fun fields => field k). A part is generated only where the
+  // eliminator allows it: always for large elimination, otherwise only for
+  // proof fields; a dependent field needs the parts it depends on.
+  ind.parts = [];
+  if (ctorInfo.length === 1 && idx.length === 0) {
+    const ci = ctorInfo[0];
+    const projOf = []; // field index -> projection constant name (or null)
+    ci.fields.forEach((f, k) => {
+      projOf[k] = null;
+      let ft = LCTX.get(f.id).type;
+      for (let j = 0; j < k; j++) if (occursFVar(ft, ci.fields[j].id)) { if (!projOf[j]) return; }
+      let fieldSort; try { fieldSort = ensureSort(inferType(ft)) } catch (e) { return }
+      if (!large && fieldSort !== 0) return;
+      if (fieldSort > REC_LEVEL) return;
+      const t = newFVar('t', mkApps(Const(name), params));
+      const sub = (ty, tv) => { let r = ty; for (let j = 0; j < k; j++) if (projOf[j]) r = replaceFVar(r, ci.fields[j].id, mkApps(Const(projOf[j]), [...params, tv])); return r };
+      const t2 = newFVar('t', mkApps(Const(name), params));
+      const motive = mkLam([t2], sub(ft, t2));
+      const minor = mkLam(ci.fields, f);
+      const pname = name + '.part' + (k + 1);
+      const value = mkLam([...params, t], mkApps(Const(name + '.casesOn'), [...params, motive, t, minor]), i => i < P ? 'implicit' : 'default');
+      const type = mkPi([...params, t], sub(ft, t), i => i < P ? 'implicit' : 'default');
+      try { kernelCheck(type, value) } catch (e) { return }
+      ENV.add({ name: pname, kind: 'def', type, value, height: 2, src, generated: true, part: { ind: name, k } });
+      projOf[k] = pname;
+      ind.parts.push({ k, name: pname, field: LCTX.get(f.id).name });
+    });
+  }
   return ind;
 }
 
