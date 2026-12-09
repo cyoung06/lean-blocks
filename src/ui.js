@@ -1,0 +1,1069 @@
+'use strict';
+// ============================================================================
+// ui.js — the block editor. Pure presentation over graph.js / tt.js.
+// ============================================================================
+const $ = id => document.getElementById(id);
+const SVGNS = 'http://www.w3.org/2000/svg';
+function el(tag, attrs = {}, parent) { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.append(e); return e }
+function h(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const k in attrs) { if (k === 'class') e.className = attrs[k]; else if (k.startsWith('on')) e[k] = attrs[k]; else if (k === 'html') e.innerHTML = attrs[k]; else e.setAttribute(k, attrs[k]) }
+  for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return e;
+}
+const shorten = (s, n) => s && s.length > n ? s.slice(0, n - 1) + '…' : (s || '');
+
+// ------------------------------ glyphs --------------------------------------
+// A type is drawn as one polygon: an atom is a keyed silhouette, an
+// application is a frame whose lower edge carries its arguments' outlines.
+const pal = ['#537eaa', '#9b7650', '#628d80', '#8974ae', '#3f8f9e', '#728c52']; // no red-ish hues: red means error
+let ATOMS = new Map();
+function seedAtoms() { ATOMS = new Map(); for (const d of ENV.list) { const n = dispName(d.name); if (!ATOMS.has(n)) ATOMS.set(n, ATOMS.size) } }
+function atomIdx(s) { if (ATOMS.has(s)) return ATOMS.get(s); let x = 7; for (const c of s) x = (x * 31 + c.codePointAt(0)) >>> 0; return 40 + x % 900 }
+const isMetaS = t => typeof t === 'string' && t.startsWith('?');
+const unknownT = t => Array.isArray(t) ? t.some(unknownT) : isMetaS(t);
+const headS = t => Array.isArray(t) ? headS(t[0]) : t;
+function col(t) { return unknownT(t) ? '#8294ac' : pal[atomIdx(headS(t)) % pal.length] }
+function outline(t, x, y, w, h, time = 0) {
+  let l = x - w / 2, r = x + w / 2, u = y - h / 2, b = y + h / 2, al = x - w * .12, ar = x + w * .12;
+  if (Array.isArray(t)) {
+    let n = t.length, rail = h * .21, rb = u + rail, ct = rb + h * .10, ch = b - ct, weights = t.map(z => Array.isArray(z) ? Math.min(3, Math.sqrt(z.length)) : 1), total = weights.reduce((a, b) => a + b, 0), bounds = [l];
+    weights.forEach(v => bounds.push(bounds.at(-1) + w * v / total));
+    let pts = [[ar, u], [r - w * .025, u], [r, u + rail * .28], [r, rb]];
+    for (let i = n - 1; i >= 0; i--) { let step = bounds[i + 1] - bounds[i], child = outline(t[i], bounds[i] + step * .5, ct + ch / 2, step * .85, ch, time); pts.push([child[0][0], rb], ...child, [child.at(-1)[0], rb]) }
+    pts.push([l, rb], [l, u + rail * .28], [l + w * .025, u], [al, u]); return pts;
+  }
+  if (isMetaS(t)) {
+    // each distinct unknown gets its own wave (frequency, depth, side), all still wavy = "not yet known"
+    const k = atomIdx(t), fr = 2 + k % 4, dp = .2 + (k >> 2) % 4 * .06, ph = (k % 7);
+    let pts = [[ar, u], [r, u]];
+    if ((k >> 4) % 2) { for (let i = 1; i <= 18; i++) { let q = i / 18; pts.push([r - w * dp * (.5 + .5 * Math.sin(q * Math.PI * fr + time + ph)) * Math.sin(q * Math.PI), u + q * h]) } pts.push([l, b]) }
+    else { pts.push([r, b], [l, b]); for (let i = 1; i <= 18; i++) { let q = i / 18; pts.push([l + w * dp * (.5 + .5 * Math.sin(q * Math.PI * fr + time + ph)) * Math.sin(q * Math.PI), b - q * h]) } }
+    pts.push([l, u], [al, u]); return pts;
+  }
+  let k = atomIdx(t), f = k % 6, cycle = Math.floor(k / 6), d = .11 + .24 * ((cycle % 37 + 1) / 38), v = .22 + .27 * ((Math.floor(cycle / 37) % 19 + 1) / 20);
+  if (f === 0) return [[ar, u], [r, u], [r, b], [l, b], [l, u + h * (v + .25)], [l + w * d, u + h * (v + .25)], [l + w * d, u + h * v], [l, u + h * v], [l, u], [al, u]];
+  if (f === 1) return [[ar, u], [r - w * d, u], [r, u + h * v], [r, b], [l, b], [l, u], [al, u]];
+  if (f === 2) return [[ar, u], [r, u], [r, b - h * v], [r - w * d, b - h * v], [r - w * d, b], [l, b], [l, u], [al, u]];
+  if (f === 3) return [[ar, u], [r, u], [r, b], [l, b], [l, u + h * v], [l + w * d, u], [al, u]];
+  if (f === 4) return [[ar, u], [r, u], [r, b], [x + w * d, b], [x, b - h * v], [x - w * d, b], [l, b], [l, u], [al, u]];
+  return [[ar, u], [r, u], [r, u + h * v], [r - w * d, u + h * v], [r - w * d, u + h * (v + .24)], [r, u + h * (v + .24)], [r, b], [l, b], [l, u], [al, u]];
+}
+function glyph(t, x, y, w, h, time = 0) { return outline(t, x, y, w, h, time).map(([a, b], i) => `${i ? 'L' : 'M'}${a.toFixed(2)} ${b.toFixed(2)}`).join(' ') + ' Z' }
+function gsize(t) { return Array.isArray(t) ? [Math.min(118, 50 + 13 * t.length), 43] : [30, 30] }
+// display tree of a term: heads with explicit arguments, Π/λ as frames
+// Shapes show *values*, so data is drawn in computed form: `two`, `succ one`
+// and `add one one` are the same value and get the same shape. Only data
+// (inhabitants of a Type, not propositions or types) is normalised, and only
+// when the result is built from constructors and variables.
+const CANON = new Map();
+function canonData(t) {
+  if (t.mv || t.lb) return null;
+  const key = termKey(t);
+  if (CANON.has(key)) return CANON.get(key);
+  let res = null;
+  try {
+    const ty = whnf(inferType(t));
+    const hd = getAppFn(ty);
+    const ind = hd.t === 'const' ? ENV.get(hd.n) : null;
+    if (ind && ind.kind === 'ind' && ind.level > 0) {
+      let size = 0;
+      const nf = x => {
+        if (++size > 40) throw 0;
+        const w = whnf(x);
+        if (w.t === 'fvar') return w;
+        const f = getAppFn(w), as = getAppArgs(w);
+        const c = f.t === 'const' ? ENV.get(f.n) : null;
+        if (!c || c.kind !== 'ctor') throw 0;
+        return mkApps(f, [...as.slice(0, c.nparams), ...as.slice(c.nparams).map(nf)]);
+      };
+      const n = nf(t);
+      if (termKey(n) !== key) res = n;
+    }
+  } catch (e) { res = null }
+  CANON.set(key, res);
+  return res;
+}
+function dtree(t, depth = 0) {
+  if (!t) return '?';
+  try { t = instMV(t) } catch (e) { }
+  if (depth > 4) return '…';
+  if (t.t === 'const' || (t.t === 'app' && getAppFn(t).t !== 'mvar')) { const c = canonData(t); if (c) t = c }
+  switch (t.t) {
+    case 'sort': return t.l === 0 ? 'Prop' : t.l === 1 ? 'Type' : t.l >= SORT_STAR ? 'Sort*' : 'Type ' + (t.l - 1);
+    case 'const': return dispName(t.n);
+    case 'fvar': return local(t.id)?.name || 'x';
+    case 'bvar': return '#' + t.i;
+    case 'mvar': return '?' + (meta(t.id)?.name || '') + '#' + t.id;
+    case 'app': {
+      const fn = getAppFn(t), args = getAppArgs(t);
+      if (fn.t === 'mvar') { const ml = metaLabel(fn, args), nm = ml.name + '#' + fn.id; return ml.extra.length ? [nm, ...ml.extra.map(a => dtree(a, depth + 1))] : nm }
+      const mask = explicitMask(fn, args), ex = args.filter((_, i) => mask[i]);
+      return ex.length ? [dtree(fn, depth + 1), ...ex.map(a => dtree(a, depth + 1))] : dtree(fn, depth);
+    }
+    case 'pi': return ['Π', dtree(t.dom, depth + 1), dtree(t.body, depth + 1)];
+    case 'lam': return ['λ', dtree(t.dom, depth + 1), dtree(t.body, depth + 1)];
+    case 'let': return dtree(instantiate(t.body, t.val), depth);
+  }
+  return '?';
+}
+let ANIM = [];
+function tileEl(parent, dt, x, y, w, h, opts = {}) {
+  const c = col(dt);
+  const e = el('path', { d: glyph(dt, x, y, w, h), class: 'tile', fill: opts.fill ?? (c + '38'), stroke: opts.stroke ?? c }, parent);
+  if (unknownT(dt)) ANIM.push([e, dt, x, y, w, h]);
+  return e;
+}
+function miniGlyph(dt, size = 22) {
+  const s = el('svg', { width: size + 4, height: size + 4, viewBox: `0 0 ${size + 4} ${size + 4}` });
+  const [w, h] = Array.isArray(dt) ? [size, size * .8] : [size * .8, size * .8];
+  el('path', { d: glyph(dt, (size + 4) / 2, (size + 4) / 2, w, h), fill: col(dt) + '38', stroke: col(dt), 'stroke-width': 1.2, 'stroke-linejoin': 'round' }, s);
+  return s;
+}
+function bigGlyph(dt, W = 280, H = 120) {
+  const s = el('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}` });
+  const w = Array.isArray(dt) ? W - 30 : 80, hh = Array.isArray(dt) ? H - 20 : 80;
+  tileEl(s, dt, W / 2, H / 2, w, hh).setAttribute('stroke-width', 1.6);
+  return s;
+}
+function resultType(t) { let i = 0; while (i++ < 30) { const w = t.t === 'pi' ? t : null; if (!w) break; t = instantiate(w.body, newFVar(w.name, w.dom)) } return t }
+
+// ------------------------------ multi-line terms ---------------------------
+function ppLong(t, names = [], ind = 0, width = 88) {
+  const one = ppx(t, names, 0);
+  if (one.length + ind <= width) return one;
+  const pad = ' '.repeat(ind + 2);
+  const wrap = (s, x) => (x.t === 'app' && !(getAppFn(x).t === 'mvar' && !metaLabel(getAppFn(x), getAppArgs(x)).extra.length)) || x.t === 'lam' || x.t === 'pi' || x.t === 'let' ? '(' + s + ')' : s;
+  switch (t.t) {
+    case 'lam': {
+      const ns = []; let b = t, nm = names;
+      while (b.t === 'lam') { const n = freshName(b.name, nm); ns.push(n); nm = [...nm, n]; b = b.body }
+      return `fun ${ns.join(' ')} =>\n${pad}${ppLong(b, nm, ind + 2, width)}`;
+    }
+    case 'let': { const n = freshName(t.name, names); return `let ${n} := ${ppLong(t.val, names, ind + 2, width)}\n${' '.repeat(ind)}${ppLong(t.body, [...names, n], ind, width)}` }
+    case 'app': {
+      const fn = getAppFn(t), args = getAppArgs(t);
+      if (fn.t === 'mvar') return one;
+      const mask = explicitMask(fn, args), ex = args.filter((_, i) => mask[i]);
+      if (!ex.length) return one;
+      const parts = ex.map(a => { const s = ppLong(a, names, ind + 3, width); return wrap(s, a).replace(/\n/g, '\n ') });
+      return ppx(fn, names, 1024) + parts.map(p => '\n' + pad + p).join('');
+    }
+  }
+  return one;
+}
+
+// ------------------------------ state ---------------------------------------
+const STORE_KEY = 'shapeblocks.v1';
+const S = { showHints: true, fits: null, hints: null, lib: null, libEdited: false, loadErrors: [], decl: null, store: { works: {}, solved: {} }, scope: 's0', R: null, sel: null, pick: null, views: {}, compat: null, refCache: new Map(), hist: {}, bottom: 'term', revealed: {}, geom: new Map(), search: '' };
+function saveStore() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify({ lib: S.libEdited ? S.lib : null, works: S.store.works, solved: S.store.solved, decl: S.decl })) } catch (e) { }
+}
+function loadStore() { try { return JSON.parse(localStorage.getItem(STORE_KEY) || '{}') } catch (e) { return {} } }
+const curDecl = () => ENV.get(S.decl);
+function modeOf() { return S.store.works[S.decl]?.mode || 'build' }
+function curWork() {
+  const d = curDecl(); if (!d) return null;
+  const m = modeOf();
+  if (m === 'reference') { if (!S.refCache.has(d.name)) S.refCache.set(d.name, workFromDecl(d, true)); return S.refCache.get(d.name) }
+  const entry = S.store.works[d.name];
+  if (!entry[m]) entry[m] = m === 'puzzle' && d.value ? workFromDecl(d, false) : blankWork(d);
+  return entry[m];
+}
+const editable = () => modeOf() !== 'reference';
+function isWorkspaceDecl(d) { return d && (d.kind === 'thm' || d.kind === 'def' || (d.kind === 'axiom' && d.unproved)) && !d.generated }
+
+// ------------------------------ library ------------------------------------
+function applyLibrary() {
+  const r = loadLibrary([{ name: 'prelude.lean', text: S.lib[0] }, { name: 'puzzle.lean', text: S.lib[1] }]);
+  S.loadErrors = r.errors;
+  seedAtoms(); S.refCache = new Map(); CANON.clear();
+  renderLevels();
+  return r.errors;
+}
+function defaultDecl() {
+  const ws = ENV.list.filter(d => isWorkspaceDecl(d) && d.src?.file === 'puzzle.lean');
+  return (ws.find(d => /infinitelyManyPrimes$/.test(d.name)) || ws.at(-1) || ENV.list.find(isWorkspaceDecl) || ENV.list[0])?.name;
+}
+
+// ------------------------------ open / refresh ------------------------------
+function openDecl(name, mode) {
+  const d = ENV.get(name); if (!d) return;
+  S.decl = name; S.scope = 's0'; S.sel = null; if (S.pick) cancelPick(); S.compat = null;
+  if (isWorkspaceDecl(d)) {
+    if (!S.store.works[name]) S.store.works[name] = { mode: d.value && d.kind === 'thm' ? 'puzzle' : 'build' };
+    if (mode) S.store.works[name].mode = mode;
+    if (modeOf() === 'reference' && !d.value) S.store.works[name].mode = 'build';
+    if (modeOf() === 'puzzle' && !d.value) S.store.works[name].mode = 'build';
+  }
+  refresh(true);
+}
+function refresh(fit) {
+  const d = curDecl();
+  $('indcard').hidden = isWorkspaceDecl(d);
+  if (!isWorkspaceDecl(d)) { S.R = null; renderInfoCard(d); renderAll(); return }
+  const w = curWork();
+  if (!w.scopes[S.scope]) S.scope = 's0';
+  if (editable()) {
+    const key = S.decl + '|' + modeOf(), js = JSON.stringify(w);
+    const hst = S.hist[key] ||= { last: js, stack: [] };
+    if (hst.last !== js) { hst.stack.push(hst.last); if (hst.stack.length > 100) hst.stack.shift(); hst.last = js }
+  }
+  S.R = elabWork(w);
+  if (S.R.complete && editable() && !S.store.solved[d.name]) { S.store.solved[d.name] = true; toast('✓ Proved, and the kernel agrees.', 'good'); renderLevels() }
+  const fresh = !S.views[viewKey()];
+  renderAll();
+  if (fit || fresh) fitView();
+  saveStore();
+  computeHints();
+}
+let HINT_JOB = 0;
+// In the background, find sockets that exactly one block in this scope fits.
+function computeHints() {
+  const job = ++HINT_JOB;
+  S.hints = new Map(); applyHints();
+  if (!S.R || !editable()) return;
+  const work = curWork(), sc = curScope(), base = baseErrs(), R = S.R, scope = S.scope;
+  const sockets = [];
+  sc.nodes.forEach(n => n.inputs.forEach((x, i) => { if (!x) { const Sk = R.nodes.get(scope + '/' + n.id)?.sockets[i]; if (Sk && Sk.dom && Sk.status === 'empty') sockets.push([n.id, i, Sk]) } }));
+  const srcs = sc.nodes.filter(n => n.kind !== 'goal');
+  let si = 0;
+  const step = () => {
+    if (job !== HINT_JOB || S.R !== R) return;
+    const t0 = performance.now();
+    while (si < sockets.length && performance.now() - t0 < 12) {
+      const [id, i, Sk] = sockets[si++];
+      // a hint = the only block whose shape visibly matches; failing that, the only block that fits at all
+      const visible = [], any = [];
+      for (const src of srcs) {
+        if (src.id === id || dependsOn(sc, src.id, id)) continue;
+        const SN = R.nodes.get(scope + '/' + src.id); if (!SN || !SN.term || SN.error) continue;
+        if (deepFits(R, scope, Sk, SN.term, SN.type) === 'no') continue; // cheap type filter
+        if (!trialPlace(work, scope, id, i, src.id, base).ok) continue;
+        any.push(src.id);
+        if (fitKind(SN, Sk) === 'visible') visible.push(src.id);
+        if (visible.length > 1 && any.length > 1) break;
+      }
+      const pick = visible.length === 1 ? visible[0] : (!visible.length && any.length === 1 ? any[0] : null);
+      if (pick) { S.hints.set(id + ':' + i, pick); applyHints() }
+    }
+    if (si < sockets.length) setTimeout(step, 0);
+  };
+  setTimeout(step, 30);
+}
+function applyHints() {
+  for (const e of document.querySelectorAll('#nodes .hint1, #nodes .hint-src')) e.classList.remove('hint1', 'hint-src');
+  if (!S.hints || !S.showHints) return;
+  for (const [k, src] of S.hints) {
+    const [id, slot] = k.split(':');
+    document.querySelector(`#nodes [data-socket="${id}"][data-slot="${slot}"]`)?.classList.add('hint1');
+    document.querySelector(`#nodes [data-out="${src}"]`)?.classList.add('hint-src');
+  }
+}
+function renderAll() { renderHeader(); renderCrumbs(); renderModes(); renderCanvas(); renderInspector(); renderBottom(); renderPalette(); renderLevelsSel() }
+
+// ------------------------------ header / levels -----------------------------
+function renderHeader() {
+  const d = curDecl();
+  $('declName').textContent = d ? dispName(d.name) + ' : ' + shorten(pp(d.type), 90) : '';
+  const st = $('status');
+  st.className = 'pill';
+  if (!S.R) { st.textContent = d ? ({ ind: 'inductive type', ctor: 'constructor', rec: 'recursor', axiom: 'axiom' }[d.kind] || d.kind) : ''; return }
+  const R = S.R;
+  if (R.complete) { st.textContent = modeOf() === 'reference' ? '✓ reference · kernel-checked' : '✓ proved · kernel-checked'; st.classList.add('good') }
+  else if (R.reachErrors.length || R.nodeErrors.length) { st.textContent = (R.reachErrors.length + R.nodeErrors.length) + ' problem(s)'; st.classList.add('bad') }
+  else if (R.openHoles.length) { st.textContent = R.openHoles.length + ' open socket' + (R.openHoles.length > 1 ? 's' : ''); st.classList.add('warn') }
+  else if (R.kernel && !R.kernel.ok) { st.textContent = 'kernel rejected'; st.classList.add('bad') }
+  else { st.textContent = R.unsolved ? 'cannot infer ' + R.unsolved.join(', ') : 'incomplete'; st.classList.add('warn') }
+}
+function renderLevels() {
+  const box = $('levels'); box.replaceChildren();
+  for (const file of ['puzzle.lean', 'prelude.lean']) {
+    const ds = ENV.list.filter(d => d.src?.file === file && !d.generated && d.kind !== 'ctor');
+    if (!ds.length) continue;
+    const g = h('div', { class: 'group' }, h('h3', {}, file === 'puzzle.lean' ? 'Puzzle' : 'Prelude', h('span', {}, file === 'puzzle.lean' ? `${ds.filter(d => S.store.solved[d.name]).length}/${ds.filter(isWorkspaceDecl).length} built` : '')));
+    for (const d of ds) {
+      const ws = isWorkspaceDecl(d), done = S.store.solved[d.name];
+      const st = ws ? (done ? '✓' : d.kind === 'thm' ? '○' : '·') : d.kind === 'ind' ? '◆' : '★';
+      g.append(h('div', { class: 'level', 'data-decl': d.name, onclick: () => openDecl(d.name), title: pp(d.type) },
+        h('span', { class: 'st' + (done ? ' done' : '') }, st), shorten(dispName(d.name), 26), h('span', { class: 'k' }, { thm: d.unproved ? 'open' : 'theorem', def: 'def', ind: 'type', axiom: d.unproved ? 'open' : 'axiom' }[d.kind] || '')));
+    }
+    box.append(g);
+  }
+  if (S.loadErrors.length) box.prepend(h('div', { class: 'card' }, h('div', { class: 'err' }, S.loadErrors.length + ' library error(s) — open “Library source” to fix.')));
+}
+function renderLevelsSel() { for (const e of document.querySelectorAll('.level')) e.classList.toggle('on', e.dataset.decl === S.decl) }
+
+// ------------------------------ crumbs / modes ------------------------------
+function scopeLabel(work, sid) {
+  const sc = work.scopes[sid]; if (!sc || !sc.parent) return dispName(work.decl);
+  const owner = work.scopes[sc.parent].nodes.find(n => n.id === sc.owner);
+  return owner ? nodeTitle(owner) : 'scope';
+}
+function renderCrumbs() {
+  const c = $('crumbs'); c.replaceChildren();
+  const w = S.R && curWork(); if (!w) return;
+  const chain = []; for (let s = S.scope; s; s = w.scopes[s]?.parent) chain.unshift(s);
+  chain.forEach((sid, i) => { if (i) c.append(h('span', { class: 'sep' }, '›')); c.append(h('button', { onclick: () => enterScope(sid) }, shorten(scopeLabel(w, sid), 30))) });
+}
+function renderModes() {
+  const d = curDecl(), show = isWorkspaceDecl(d);
+  $('modes').style.display = show ? '' : 'none';
+  for (const b of $('modes').children) { b.classList.toggle('on', show && b.dataset.mode === modeOf()); b.disabled = (b.dataset.mode !== 'build') && !(d && d.value) }
+  $('clearWork').style.display = show && editable() ? '' : 'none';
+  $('tidy').style.display = show ? '' : 'none'; $('hintsBtn').style.display = show && editable() ? '' : 'none'; $('fit').style.display = show ? '' : 'none';
+}
+function enterScope(sid) { setTimeout(computeHints, 0); S.scope = sid; S.sel = null; if (S.pick) cancelPick(); S.compat = null; const fresh = !S.views[viewKey()]; renderAll(); if (fresh) fitView() }
+
+// ------------------------------ canvas --------------------------------------
+const viewKey = () => S.decl + '|' + modeOf() + '|' + S.scope;
+function view() { return S.views[viewKey()] ||= { x: 300, y: 60, k: 1 } }
+function applyView() { const v = view(); $('world').setAttribute('transform', `translate(${v.x},${v.y}) scale(${v.k})`) }
+function toWorld(e) { const r = $('svg').getBoundingClientRect(), v = view(); return { x: (e.clientX - r.left - v.x) / v.k, y: (e.clientY - r.top - v.y) / v.k } }
+function nodeTitle(n) {
+  switch (n.kind) {
+    case 'head': if (n.head.c !== undefined) return dispName(n.head.c); if (n.head.l !== undefined) { const x = S.R?.locals.get(n.head.l); return x ? local(x.id).name : n.head.l } return n.head.s === 0 ? 'Prop' : n.head.s === 1 ? 'Type' : 'Type ' + (n.head.s - 1);
+    case 'lam': return 'fun ' + n.names.join(' ') + ' ↦';
+    case 'pi': return '(' + n.names.join(' ') + ' : _) → _';
+    case 'arrow': return 'A → B';
+    case 'goal': return S.scope === 's0' ? '⊢ result' : '⊢ body';
+  }
+  return n.kind;
+}
+function nodeSub(n, NR) {
+  if (n.kind === 'head') {
+    if (n.head.l !== undefined) return 'variable';
+    if (n.head.s !== undefined) return 'sort';
+    const d = ENV.get(n.head.c); return d ? ({ thm: 'theorem', def: 'definition', ctor: 'constructor', ind: 'type', rec: 'recursor', axiom: 'axiom' }[d.kind] || d.kind) : '';
+  }
+  if (n.kind === 'lam' || n.kind === 'pi') { const k = holesIn(n.scope); return k ? `${k} open inside` : '✓ inside' }
+  return '';
+}
+function holesIn(sid) { if (!S.R) return 0; const w = curWork(); const ids = new Set(); const walk = s => { ids.add(s); for (const x of Object.values(w.scopes)) if (x.parent === s) walk(x.id) }; walk(sid); return S.R.openHoles.filter(hh => ids.has(hh.scope)).length + S.R.reachErrors.filter(e => ids.has(e.scope)).length }
+function renderCanvas() {
+  const gN = $('nodes'), gW = $('wires'); gN.replaceChildren(); gW.replaceChildren(); $('overlay').replaceChildren();
+  ANIM = []; S.geom = new Map();
+  const w = S.R && curWork(); if (!w) return;
+  const sc = w.scopes[S.scope]; if (!sc) return;
+  for (const n of sc.nodes) drawNode(gN, n, S.R.nodes.get(S.scope + '/' + n.id));
+  renderWires();
+  applyCompat();
+  applyFits();
+  applyHints();
+  applyView();
+}
+function drawNode(gN, n, NR) {
+  const W = nodeWidth(n), H = nodeHeight(n), k = nodeSockets(n);
+  const isLocal = n.kind === 'head' && n.head.l !== undefined;
+  const err = NR && (NR.error || NR.overflow);
+  const selN = S.sel && S.sel.type === 'node' && S.sel.id === n.id;
+  const done = n.kind === 'goal' && NR && NR.sockets[0] && NR.sockets[0].status === 'ok' && !holesIn(S.scope);
+  const g = el('g', { class: `node ${n.kind}${isLocal ? ' local' : ''}${err ? ' err' : ''}${selN ? ' sel' : ''}${NR && !NR.reachable ? ' dim' : ''}${done ? ' done' : ''}`, transform: `translate(${n.x},${n.y})`, 'data-node': n.id }, gN);
+  el('rect', { x: 0, y: 4, width: W, height: H, rx: 11, fill: '#26344a', opacity: .07 }, g);
+  const body = el('rect', { class: 'nbody grab', x: 0, y: 0, width: W, height: H, rx: 11, 'data-grab': n.id }, g);
+  el('title', {}, body).textContent = NR ? (NR.error || (NR.term ? pp(NR.term) : '')) : '';
+  const geo = { x: n.x, y: n.y, w: W, h: H, sockets: [], out: null };
+  const off = (W - k * SOCK_W) / 2;
+  for (let i = 0; i < k; i++) {
+    const Sk = NR && NR.sockets[i];
+    const dt = Sk && Sk.domF ? dtree(Sk.domF) : '?';
+    const [gw, gh] = gsize(dt);
+    const cx = off + SOCK_W * (i + .5), cy = 27;
+    const filled = !!n.inputs[i];
+    const isSel = S.sel && S.sel.type === 'socket' && S.sel.id === n.id && S.sel.slot === i;
+    const auto = !filled && Sk && Sk.status === 'auto';
+    const cls = `socket ${filled ? 'filled' : auto ? 'auto' : 'empty'}${Sk && Sk.status === 'error' ? ' err' : ''}${isSel ? ' sel' : ''}`;
+    const sg = el('g', { class: cls, transform: `translate(${cx},${cy})`, 'data-socket': n.id, 'data-slot': i }, g);
+    el('rect', { class: 'hit', x: -SOCK_W / 2 + 6, y: -26, width: SOCK_W - 12, height: 52 }, sg);
+    const c = col(dt);
+    tileEl(sg, dt, 0, 0, gw, gh, { fill: filled ? c + '48' : auto ? c + '1c' : '#f8faff', stroke: filled || auto ? c : '#93a7c0' });
+    const label = (Sk ? (Sk.name && Sk.name !== '_' && Sk.name !== 'goal' ? Sk.name + (Sk.pinned ? ' := ' : ' : ') : (Sk.pinned ? ':= ' : '')) + (Sk.pinned ? pp(Sk.pinned) : Sk.domF ? pp(Sk.domF) : '?') : '');
+    const lt = el('text', { class: 'slabel' + (Sk && Sk.status === 'error' ? ' err' : ''), x: cx, y: cy + 33 }, g); lt.textContent = shorten(label, 19);
+    el('title', {}, sg).textContent = label + (Sk && Sk.msg ? '\n\n' + Sk.msg : '') + (filled ? '\n(drag to detach)' : auto ? '\n(filled in automatically: the rest of the graph forces this value)' : '\n(click for suggestions)');
+    geo.sockets.push({ x: n.x + cx, y: n.y + cy, w: gw, h: gh });
+  }
+  // title
+  const tt = el('text', { class: 'ntitle', x: W / 2, y: k ? 84 : 26 }, g); tt.textContent = shorten(nodeTitle(n), Math.floor(W / 8.4));
+  if (!k) { const st = el('text', { class: 'nsub', x: (n.kind === 'lam' || n.kind === 'pi') ? 12 : W / 2, y: 44, 'text-anchor': (n.kind === 'lam' || n.kind === 'pi') ? 'start' : 'middle' }, g); st.textContent = nodeSub(n, NR) }
+  // controls
+  const ctls = [];
+  if (editable() && n.kind === 'head' && NR && (n.arity > 0 || NR.maxArity > 0 || NR.openEnded)) {
+    ctls.push(['−', 'arity-', 'one argument fewer']);
+    if (n.arity < NR.maxArity || NR.openEnded) ctls.push(['+', 'arity+', 'apply to one more argument']);
+  }
+  if (n.kind === 'lam' || n.kind === 'pi') {
+    if (editable()) { if (n.kind === 'lam') ctls.push(['τ', 'annot', 'show binder type sockets']); ctls.push(['−', 'bind-', 'one binder fewer'], ['+', 'bind+', 'one more binder']) }
+    ctls.push(['↘', 'enter', 'open this scope']);
+  }
+  ctls.forEach(([sym, act, tip], i) => {
+    const cx = W - 16 - (ctls.length - 1 - i) * 22, cy = H - 15;
+    const cg = el('g', { class: 'ctl', 'data-ctl': act, 'data-node': n.id, transform: `translate(${cx},${cy})` }, g);
+    el('rect', { x: -9, y: -9, width: 18, height: 18, rx: 5 }, cg); el('text', { x: 0, y: 4 }, cg).textContent = sym; el('title', {}, cg).textContent = tip;
+  });
+  if (n.kind === 'head' && NR && (NR.maxArity > 0 || n.arity > 0)) { const at = el('text', { class: 'ar', x: 10, y: H - 10 }, g); at.textContent = `${n.arity}/${NR.maxArity}${NR.openEnded ? '+' : ''} args` }
+  if (err) {
+    const bg = el('g', { transform: 'translate(0,0)' }, g);
+    el('circle', { cx: 0, cy: 0, r: 9, fill: '#b4524f' }, bg); el('text', { class: 'badge', x: 0, y: 3.5 }, bg).textContent = '!';
+    el('title', {}, bg).textContent = NR.error || 'too many arguments';
+  }
+  // output
+  if (n.kind !== 'goal' && NR) {
+    const dt = dtree(NR.typeF);
+    const [ow, oh] = gsize(dt);
+    const oy = H + oh / 2 - 8;
+    const og = el('g', { class: 'out', 'data-out': n.id, transform: `translate(${W / 2},${oy})` }, g);
+    el('rect', { x: -ow / 2 - 6, y: -oh / 2 - 4, width: ow + 12, height: oh + 8, fill: 'transparent' }, og);
+    const t = tileEl(og, dt, 0, 0, ow, oh);
+    if (S.pick === n.id) { t.setAttribute('stroke-width', 3.2); t.setAttribute('stroke', '#2d5e96') }
+    el('title', {}, og).textContent = (NR.typeF ? pp(NR.typeF) : '?') + '\n(drag into a socket)';
+    const ol = el('text', { class: 'olabel', x: W / 2, y: oy + oh / 2 + 14 }, g); ol.textContent = shorten(NR.typeF ? pp(NR.typeF) : '?', 44);
+    geo.out = { x: n.x + W / 2, y: n.y + oy, w: ow, h: oh };
+  }
+  S.geom.set(n.id, geo);
+}
+function wirePath(o, s) {
+  const x1 = o.x, y1 = o.y + o.h / 2 - 1, x2 = s.x, y2 = s.y - s.h / 2 + 1;
+  const dy = Math.max(40, Math.abs(y2 - y1) * .5);
+  return `M${x1} ${y1} C${x1} ${y1 + dy} ${x2} ${y2 - dy} ${x2} ${y2}`;
+}
+function focusIds() {
+  const ids = new Set();
+  if (S.hover) ids.add(S.hover);
+  if (S.sel) ids.add(S.sel.id);
+  if (S.pick) ids.add(S.pick);
+  return ids;
+}
+function renderWires() {
+  const gW = $('wires'), gT = $('wiresTop'); gW.replaceChildren(); gT.replaceChildren();
+  const w = curWork(); const sc = w && w.scopes[S.scope]; if (!sc) return;
+  const focus = focusIds();
+  for (const n of sc.nodes) n.inputs.forEach((src, i) => {
+    if (!src) return;
+    const a = S.geom.get(src), b = S.geom.get(n.id);
+    if (!a || !a.out || !b || !b.sockets[i]) return;
+    const SN = S.R.nodes.get(S.scope + '/' + src), Sk = S.R.nodes.get(S.scope + '/' + n.id)?.sockets[i];
+    const attrs = { d: wirePath(a.out, b.sockets[i]), class: 'wire' + (Sk && Sk.status === 'error' ? ' err' : ''), stroke: col(dtree(SN?.typeF)) };
+    const p = el('path', attrs, gW);
+    if (n.kind === 'lam' || n.kind === 'pi') p.setAttribute('stroke-dasharray', '5 4');
+    if (focus.has(src) || focus.has(n.id)) {
+      // shown above the blocks, so you can see exactly where it starts and ends
+      el('path', { ...attrs, class: attrs.class + ' wire-focus' }, gT);
+      el('circle', { cx: a.out.x, cy: a.out.y + a.out.h / 2, r: 3.5, fill: attrs.stroke }, gT);
+      el('circle', { cx: b.sockets[i].x, cy: b.sockets[i].y - b.sockets[i].h / 2, r: 3.5, fill: attrs.stroke }, gT);
+    }
+  });
+}
+function moveNodeGeom(n) {
+  const g = document.querySelector(`#nodes [data-node="${n.id}"]`); if (g) g.setAttribute('transform', `translate(${n.x},${n.y})`);
+  const geo = S.geom.get(n.id); if (!geo) return;
+  const dx = n.x - geo.x, dy = n.y - geo.y;
+  geo.x = n.x; geo.y = n.y; geo.sockets.forEach(s => { s.x += dx; s.y += dy }); if (geo.out) { geo.out.x += dx; geo.out.y += dy }
+  renderWires();
+}
+function applyCompat() {
+  for (const s of document.querySelectorAll('#nodes .socket')) {
+    s.classList.remove('c-yes', 'c-maybe', 'c-no', 'c-cycle', 'c-value', 'c-pending');
+    if (!S.compat) continue;
+    const v = S.compat.get(s.dataset.socket + ':' + s.dataset.slot);
+    if (v) s.classList.add('c-' + v);
+  }
+}
+function fitView() {
+  const r = $('svg').getBoundingClientRect(); if (!r.width) return;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const g of S.geom.values()) { x0 = Math.min(x0, g.x); y0 = Math.min(y0, g.y - 10); x1 = Math.max(x1, g.x + g.w); y1 = Math.max(y1, g.y + g.h + (g.out ? g.out.h + 24 : 0)) }
+  if (!isFinite(x0)) { S.views[viewKey()] = { x: r.width / 2, y: 60, k: 1 }; applyView(); return }
+  const k = Math.max(.25, Math.min(1.15, (r.width - 60) / (x1 - x0), (r.height - 50) / (y1 - y0)));
+  S.views[viewKey()] = { k, x: r.width / 2 - k * (x0 + x1) / 2, y: Math.max(24, r.height / 2 - k * (y0 + y1) / 2) };
+  applyView();
+}
+
+// ------------------------------ edits ---------------------------------------
+function curScope() { return curWork().scopes[S.scope] }
+function findNode(id) { return curScope().nodes.find(n => n.id === id) }
+function connect(destId, slot, srcId) {
+  if (!editable()) return false;
+  const work = curWork(), sc = curScope(), node = findNode(destId);
+  if (!node) return false;
+  if (srcId === destId) { toast("A block can't feed its own input.", 'bad'); return false }
+  if (dependsOn(sc, srcId, destId)) { toast('That wire would make a loop: this block already feeds into the block you are taking the value from.', 'bad'); return false }
+  if (node.inputs[slot]) { toast('That socket is already connected. Drag its wire away first.', 'bad'); return false }
+  const DR = S.R.nodes.get(S.scope + '/' + destId), SN = S.R.nodes.get(S.scope + '/' + srcId);
+  const Sk0 = DR && DR.sockets[slot];
+  const res = trialPlace(work, S.scope, destId, slot, srcId, baseErrs());
+  if (!res.ok) {
+    let msg;
+    if (res.why === 'value' && Sk0 && Sk0.pinned) msg = `The type ${pp(Sk0.domF)} fits, but the blocks already wired below need this to be exactly\n  ${pp(Sk0.pinned)}\nand this block is\n  ${pp(SN.term)}`;
+    else if (res.why === 'value') { const o = res.other, ON = o && S.R.nodes.get(o.scope + '/' + o.node); msg = `The type fits, but this value would break the wire into ${ON ? nodeTitle(ON.node) : 'another block'}${o && ON?.sockets[o.slot]?.name ? "'s socket " + ON.sockets[o.slot].name : ''}:\n` + (res.msg || '') }
+    else msg = res.msg || `expected\n  ${Sk0 && Sk0.domF ? pp(Sk0.domF) : '?'}\nbut this block gives\n  ${SN && SN.typeF ? pp(SN.typeF) : '?'}`;
+    S.compat = null; S.pick = null; renderAll();
+    toast("Doesn't fit here:\n" + msg, 'bad');
+    return false;
+  }
+  node.inputs[slot] = srcId;
+  S.pick = null; S.compat = null;
+  S.sel = { type: 'socket', id: destId, slot };
+  refresh();
+  return true;
+}
+function undo() {
+  if (!editable()) return;
+  const key = S.decl + '|' + modeOf(), hst = S.hist[key];
+  if (!hst || !hst.stack.length) { toast('Nothing to undo.', ''); return }
+  const js = hst.stack.pop(); hst.last = js;
+  S.store.works[S.decl][modeOf()] = JSON.parse(js);
+  S.sel = null; cancelPick();
+  refresh(); toast('Undone.', '');
+}
+function disconnect(destId, slot) { const n = findNode(destId); if (!n || !editable()) return; n.inputs[slot] = null; refresh() }
+function deleteNode(id) {
+  if (!editable()) return;
+  const n = findNode(id); if (!n || n.kind === 'goal') return;
+  removeNodes(curWork(), curScope(), new Set([id]));
+  S.sel = null; refresh();
+}
+function makeNode(item, x, y) {
+  const work = curWork();
+  const id = newNodeId(work);
+  let n;
+  switch (item.kind) {
+    case 'lam': case 'pi': {
+      const names = (item.names && item.names.length ? item.names : ['x']).slice();
+      n = { id, kind: item.kind, names, annot: false, inputs: [] };
+      n.scope = newScope(work, S.scope, id).id;
+      seedBinderScope(work, n);
+      break;
+    }
+    case 'arrow': n = { id, kind: 'arrow', inputs: [] }; break;
+    case 'sort': n = { id, kind: 'head', head: { s: item.ref.s }, arity: 0, inputs: [] }; break;
+    case 'local': n = { id, kind: 'head', head: { l: item.ref.l }, arity: item.arity ?? 0, inputs: [] }; break;
+    default: {
+      const d = ENV.get(item.ref.c);
+      n = { id, kind: 'head', head: { c: item.ref.c }, arity: item.arity ?? countExplicit(d.type, []), inputs: [] };
+    }
+  }
+  n.inputs = Array(nodeSockets(n)).fill(null);
+  n.x = Math.round(x - nodeWidth(n) / 2); n.y = Math.round(y);
+  curScope().nodes.push(n);
+  return n;
+}
+function placeAbove(n, destId, slot) {
+  const geo = S.geom.get(destId), s = geo?.sockets[slot];
+  if (!s) return;
+  const W = nodeWidth(n), H = nodeHeight(n);
+  let x = s.x - W / 2, y = geo.y - H - 110;
+  const others = curScope().nodes.filter(m => m !== n);
+  for (let tries = 0; tries < 30; tries++) {
+    const hit = others.find(m => x < m.x + nodeWidth(m) + 20 && x + W + 20 > m.x && y < m.y + nodeHeight(m) + 60 && y + H + 60 > m.y);
+    if (!hit) break;
+    x = tries % 2 ? hit.x - W - 30 : hit.x + nodeWidth(hit) + 30;
+    if (tries > 6) y -= 60;
+  }
+  n.x = Math.round(x); n.y = Math.round(y);
+}
+// put `item` into socket (destId, slot): pick the arity that fits
+function applyInto(item, destId, slot) {
+  if (!editable()) return;
+  const dest = findNode(destId); if (!dest || dest.inputs[slot]) { toast('That socket is already connected.', 'bad'); return }
+  if (item.arity === undefined && (item.kind !== 'lam' && item.kind !== 'pi' && item.kind !== 'arrow')) {
+    const sug = suggestFor(S.R, S.scope, destId, slot, 1000);
+    const m = sug.find(s => s.ref && JSON.stringify(s.ref) === JSON.stringify(item.ref));
+    if (m) item = { ...item, arity: m.arity };
+  }
+  if (item.kind === 'lam' && !item.names) { const b = suggestFor(S.R, S.scope, destId, slot, 1).find(s => s.kind === 'lam'); if (b) item = { ...item, names: b.names } }
+  const n = makeNode(item, 0, 0);
+  placeAbove(n, destId, slot);
+  const ok = connect(destId, slot, n.id);
+  if (!ok) { refresh() }
+}
+function setArity(id, delta) {
+  const n = findNode(id), NR = S.R.nodes.get(S.scope + '/' + id); if (!n) return;
+  const max = NR.openEnded ? n.arity + 1 : NR.maxArity;
+  n.arity = Math.max(0, Math.min(max, n.arity + delta));
+  n.inputs.length = n.arity; for (let i = 0; i < n.arity; i++) if (n.inputs[i] === undefined) n.inputs[i] = null;
+  refresh();
+}
+
+// ------------------------------ pointer handling ----------------------------
+let DRAG = null;
+function socketAt(p) {
+  let best = null, dist = Infinity;
+  for (const [id, g] of S.geom) g.sockets.forEach((s, i) => {
+    const dx = Math.abs(p.x - s.x), dy = Math.abs(p.y - s.y);
+    if (dx <= SOCK_W / 2 && dy <= s.h / 2 + 18 && dx + dy < dist) { best = { id, slot: i }; dist = dx + dy }
+  });
+  return best;
+}
+function baseErrs() { const a = S.R.errors.slice(); a.nodeErr = new Set([...S.R.nodes.values()].filter(x => x.error || x.overflow).map(x => x.scope + '/' + x.node.id)); return a }
+let COMPAT_JOB = 0;
+// Light up exactly the sockets where a drop would be accepted. Each socket is
+// checked with the same trial the drop itself runs, a few per frame.
+function computeCompat(src) {
+  const job = ++COMPAT_JOB;
+  S.compat = new Map();
+  const work = curWork(), sc = curScope(), base = baseErrs();
+  const todo = [];
+  for (const n of sc.nodes) n.inputs.forEach((x, i) => {
+    if (x) return;
+    const Sk = S.R.nodes.get(S.scope + '/' + n.id)?.sockets[i];
+    if (!Sk || !Sk.dom) return;
+    if (n.id === src || dependsOn(sc, src, n.id)) { S.compat.set(n.id + ':' + i, 'cycle'); return }
+    S.compat.set(n.id + ':' + i, 'pending'); todo.push([n.id, i]);
+  });
+  applyCompat();
+  const step = () => {
+    if (job !== COMPAT_JOB || !S.compat) return;
+    const t0 = performance.now();
+    while (todo.length && performance.now() - t0 < 14) {
+      const [id, i] = todo.shift();
+      S.compat.set(id + ':' + i, trialPlace(work, S.scope, id, i, src, base).ok ? 'yes' : 'no');
+    }
+    applyCompat();
+    if (todo.length) setTimeout(step, 0);
+  };
+  setTimeout(step, 0);
+}
+function startWire(src, e, detached) {
+  DRAG = { type: 'wire', src, moved: !!detached, detached, sx: e.clientX, sy: e.clientY, pid: e.pointerId };
+  computeCompat(src);
+}
+function onPointerDown(e) {
+  if (e.button !== 0) return;
+  const t = e.target;
+  if (t.closest('[data-ctl]')) return;
+  const out = t.closest('[data-out]'), sock = t.closest('[data-socket]'), grab = t.closest('[data-grab]');
+  const p = toWorld(e);
+  if (out && editable()) startWire(out.dataset.out, e, false);
+  else if (sock) DRAG = { type: 'socket', id: sock.dataset.socket, slot: +sock.dataset.slot, sx: e.clientX, sy: e.clientY, moved: false };
+  else if (grab) { const n = findNode(grab.dataset.grab); DRAG = { type: 'move', n, ox: n.x - p.x, oy: n.y - p.y, sx: e.clientX, sy: e.clientY, moved: false } }
+  else { const v = view(); DRAG = { type: 'pan', sx: e.clientX, sy: e.clientY, vx: v.x, vy: v.y, moved: false }; $('stage').classList.add('panning') }
+  $('svg').setPointerCapture(e.pointerId);
+  e.preventDefault();
+}
+function onPointerMove(e) {
+  if (!DRAG) return;
+  const far = Math.hypot(e.clientX - DRAG.sx, e.clientY - DRAG.sy) > 4;
+  if (far) DRAG.moved = true;
+  const p = toWorld(e);
+  switch (DRAG.type) {
+    case 'move': if (DRAG.moved) { DRAG.n.x = Math.round(p.x + DRAG.ox); DRAG.n.y = Math.round(p.y + DRAG.oy); moveNodeGeom(DRAG.n) } break;
+    case 'pan': { const v = view(); v.x = DRAG.vx + e.clientX - DRAG.sx; v.y = DRAG.vy + e.clientY - DRAG.sy; applyView(); break }
+    case 'socket': {
+      const n = findNode(DRAG.id);
+      if (DRAG.moved && editable() && n && n.inputs[DRAG.slot]) {
+        const src = n.inputs[DRAG.slot]; n.inputs[DRAG.slot] = null;
+        S.R = elabWork(curWork()); renderCanvas();
+        startWire(src, e, true);
+      }
+      break;
+    }
+    case 'wire': {
+      if (!DRAG.moved) break;
+      const o = S.geom.get(DRAG.src)?.out; if (!o) break;
+      if (!DRAG.path) DRAG.path = el('path', { class: 'dragwire' }, $('overlay'));
+      DRAG.path.setAttribute('d', wirePath(o, { x: p.x, y: p.y, h: 0 }));
+      const tgt = socketAt(p);
+      for (const s of document.querySelectorAll('#nodes .socket.hover')) s.classList.remove('hover');
+      if (tgt) document.querySelector(`#nodes [data-socket="${tgt.id}"][data-slot="${tgt.slot}"]`)?.classList.add('hover');
+      break;
+    }
+  }
+}
+function onPointerUp(e) {
+  if (!DRAG) return;
+  const D = DRAG; DRAG = null;
+  $('stage').classList.remove('panning');
+  const p = toWorld(e);
+  switch (D.type) {
+    case 'move': if (!D.moved) { cancelPick(); select({ type: 'node', id: D.n.id }) } else saveStore(); break;
+    case 'pan': if (!D.moved) { cancelPick(); select(null) } break;
+    case 'socket': {
+      if (D.moved) break;
+      if (S.pick) { const src = S.pick; cancelPick(); connect(D.id, D.slot, src) }
+      else select({ type: 'socket', id: D.id, slot: D.slot });
+      break;
+    }
+    case 'wire': {
+      D.path?.remove();
+      if (!D.moved) {
+        if (S.sel && S.sel.type === 'socket' && S.fits && S.fits.dest === S.sel.id && S.fits.slot === S.sel.slot && ['visible', 'unfold', 'wild'].includes(S.fits.map.get(D.src))) { connect(S.sel.id, S.sel.slot, D.src); break }
+        if (S.pick === D.src) { cancelPick(); renderCanvas(); break } // second click on the same output disarms
+        S.pick = D.src; select({ type: 'node', id: D.src }); computeCompat(D.src); showPickHint(); break;
+      }
+      const tgt = socketAt(p);
+      S.compat = null;
+      if (tgt && !findNode(tgt.id).inputs[tgt.slot]) { if (!connect(tgt.id, tgt.slot, D.src) && D.detached) refresh() }
+      else if (tgt) { if (D.detached) refresh(); else renderAll(); toast('That socket is already connected. Drag its wire away first.', 'bad') }
+      else if (D.detached) { refresh(); toast('Wire removed.', '') }
+      else renderAll();
+    }
+  }
+}
+function onDblClick(e) {
+  const grab = e.target.closest('[data-grab]'); if (!grab) return;
+  const n = findNode(grab.dataset.grab);
+  if (n && (n.kind === 'lam' || n.kind === 'pi')) enterScope(n.scope);
+}
+function onCtl(e) {
+  const c = e.target.closest('[data-ctl]'); if (!c) return;
+  e.stopPropagation();
+  const n = findNode(c.dataset.node); if (!n) return;
+  switch (c.dataset.ctl) {
+    case 'arity+': setArity(n.id, 1); break;
+    case 'arity-': setArity(n.id, -1); break;
+    case 'bind+': setBinderCount(curWork(), n, n.names.length + 1); refresh(); break;
+    case 'bind-': setBinderCount(curWork(), n, n.names.length - 1); refresh(); break;
+    case 'annot': n.annot = !n.annot; n.inputs = Array(nodeSockets(n)).fill(null); refresh(); break;
+    case 'enter': enterScope(n.scope); break;
+  }
+}
+function onWheel(e) {
+  e.preventDefault();
+  const v = view();
+  if (e.ctrlKey || e.metaKey) {
+    const r = $('svg').getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+    const k2 = Math.max(.2, Math.min(2.2, v.k * Math.exp(-e.deltaY * .0025)));
+    v.x = mx - (mx - v.x) * k2 / v.k; v.y = my - (my - v.y) * k2 / v.k; v.k = k2;
+  } else { v.x -= e.deltaX; v.y -= e.deltaY }
+  applyView();
+}
+const HINT_DEFAULT = 'Drag blocks from the left · drag an output into a socket · double-click fun blocks to open them · scroll to pan, ⌘/Ctrl-scroll to zoom';
+function showPickHint() {
+  const n = findNode(S.pick); const hint = $('hint');
+  hint.textContent = `Connecting from ${n ? nodeTitle(n) : 'block'}: click a lit socket · click the output again, empty space, or Esc to cancel`;
+  hint.classList.add('armed');
+}
+function cancelPick() { S.pick = null; S.compat = null; COMPAT_JOB++; const hint = $('hint'); hint.textContent = HINT_DEFAULT; hint.classList.remove('armed'); applyCompat() }
+function select(sel) {
+  S.sel = sel; renderCanvas(); renderInspector();
+  if (sel && sel.type === 'socket' && editable()) { const n = findNode(sel.id); if (n && !n.inputs[sel.slot]) computeFits(sel.id, sel.slot) }
+}
+// How does an output fit a socket, as seen by eye?
+//  'visible' : same outer shape (or the socket's shape is still unknown)
+//  'unfold'  : fits only after unfolding a definition (e.g. Le … into Exists …)
+//  'wild'    : the output's own type is still unknown (wavy) and would fit anything
+function fitKind(SN, Sk) {
+  const out = SN && SN.typeF ? dtree(SN.typeF) : '?', want = Sk && Sk.domF ? dtree(Sk.domF) : '?';
+  if (isMetaS(headS(out))) return 'wild';
+  if (isMetaS(headS(want)) || headS(out) === headS(want)) return 'visible';
+  return 'unfold';
+}
+let FITS_JOB = 0;
+// which blocks' outputs could go into the selected socket? (exact checks, a few per frame)
+function computeFits(destId, slot) {
+  const job = ++FITS_JOB;
+  S.fits = { dest: destId, slot, map: new Map() };
+  const work = curWork(), sc = curScope(), base = baseErrs();
+  const todo = sc.nodes.filter(n => n.kind !== 'goal' && n.id !== destId && !dependsOn(sc, n.id, destId)).map(n => n.id);
+  for (const id of todo) S.fits.map.set(id, 'pending');
+  sc.nodes.forEach(n => { if (!S.fits.map.has(n.id)) S.fits.map.set(n.id, 'no') });
+  applyFits();
+  const step = () => {
+    if (job !== FITS_JOB || !S.fits) return;
+    const t0 = performance.now();
+    const Sk = S.R.nodes.get(S.scope + '/' + destId)?.sockets[slot];
+    while (todo.length && performance.now() - t0 < 14) {
+      const id = todo.shift();
+      const ok = trialPlace(work, S.scope, destId, slot, id, base).ok;
+      S.fits.map.set(id, ok ? fitKind(S.R.nodes.get(S.scope + '/' + id), Sk) : 'no');
+    }
+    applyFits();
+    if (todo.length) setTimeout(step, 0);
+  };
+  setTimeout(step, 0);
+}
+function applyFits() {
+  const active = S.fits && S.sel && S.sel.type === 'socket' && S.sel.id === S.fits.dest && S.sel.slot === S.fits.slot;
+  for (const g of document.querySelectorAll('#nodes [data-node]')) {
+    g.classList.remove('f-yes', 'f-no', 'f-weak');
+    if (!active) continue;
+    const v = S.fits.map.get(g.dataset.node);
+    if (v === 'visible') g.classList.add('f-yes'); else if (v === 'unfold' || v === 'wild') g.classList.add('f-weak'); else if (v === 'no') g.classList.add('f-no');
+  }
+}
+
+// palette dragging
+let PDRAG = null;
+function startPaletteDrag(item, e) {
+  PDRAG = { item, sx: e.clientX, sy: e.clientY, ghost: null };
+  e.preventDefault();
+}
+window.addEventListener('pointermove', e => {
+  if (DRAG) return;
+  if (!PDRAG) return;
+  if (!PDRAG.ghost && Math.hypot(e.clientX - PDRAG.sx, e.clientY - PDRAG.sy) > 5) { PDRAG.ghost = h('div', { class: 'ghost' }, PDRAG.item.label); document.body.append(PDRAG.ghost) }
+  if (PDRAG.ghost) {
+    PDRAG.ghost.style.left = e.clientX + 10 + 'px'; PDRAG.ghost.style.top = e.clientY + 8 + 'px';
+    for (const s of document.querySelectorAll('#nodes .socket.hover')) s.classList.remove('hover');
+    const r = $('svg').getBoundingClientRect();
+    if (e.clientX > r.left && e.clientX < r.right && e.clientY > r.top && e.clientY < r.bottom) { const tgt = socketAt(toWorld(e)); if (tgt) document.querySelector(`#nodes [data-socket="${tgt.id}"][data-slot="${tgt.slot}"]`)?.classList.add('hover') }
+  }
+});
+window.addEventListener('pointerup', e => {
+  if (!PDRAG) return;
+  const P = PDRAG; PDRAG = null;
+  if (P.ghost) {
+    P.ghost.remove();
+    if (!editable() || !S.R) return;
+    const r = $('svg').getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
+    const p = toWorld(e), tgt = socketAt(p);
+    if (tgt && !findNode(tgt.id).inputs[tgt.slot]) applyInto({ ...P.item }, tgt.id, tgt.slot);
+    else { makeNode({ ...P.item }, p.x, p.y - 30); refresh(); if (tgt) toast('That socket is already connected, so the block was just placed on the canvas.', '') }
+  } else paletteClick(P.item);
+});
+function paletteClick(item) {
+  if (!editable() || !S.R) return;
+  if (S.sel && S.sel.type === 'socket' && !findNode(S.sel.id)?.inputs[S.sel.slot]) { applyInto({ ...item }, S.sel.id, S.sel.slot); return }
+  const r = $('svg').getBoundingClientRect(), v = view();
+  makeNode({ ...item }, (r.width / 2 - v.x) / v.k + (Math.random() - .5) * 60, (r.height / 3 - v.y) / v.k);
+  refresh();
+}
+
+// ------------------------------ palette -------------------------------------
+function renderPalette() {
+  const box = $('palette'); box.replaceChildren();
+  const d = curDecl();
+  if (!S.R || !d) { box.append(h('p', { class: 'card' }, 'Open a theorem or definition to build with blocks.')); return }
+  const q = S.search.toLowerCase();
+  const match = s => !q || s.toLowerCase().includes(q);
+  const item = (it, label, typ, dt, cls = '') => h('div', { class: 'item ' + cls, title: typ, onpointerdown: e => startPaletteDrag({ ...it, label }, e) }, miniGlyph(dt), h('div', { class: 'tx' }, h('span', { class: 'nm' }, label), typ ? h('span', { class: 'ty' }, typ) : null));
+  // context
+  const scR = S.R.scopes.get(S.scope);
+  if (scR) {
+    const g = h('div', { class: 'group' }, h('h3', {}, 'In scope'));
+    for (const id of scR.ctx) { const L = local(id), key = S.R.localKey.get(id); if (!key || !match(L.name)) continue; const ty = betaAll(instMV(L.type)); g.append(item({ kind: 'local', ref: { l: key } }, L.name, pp(ty), dtree(ty), 'local')) }
+    if (g.children.length > 1) box.append(g);
+  }
+  const bg = h('div', { class: 'group' }, h('h3', {}, 'Builders'));
+  [[{ kind: 'lam' }, 'fun x ↦ …', 'make a function (opens a scope)', ['λ', '?', '?']], [{ kind: 'pi' }, '(x : A) → B', 'dependent function type', ['Π', '?', '?']], [{ kind: 'arrow' }, 'A → B', 'function type', ['Π', '?', '?']], [{ kind: 'sort', ref: { s: 0 } }, 'Prop', 'the sort of propositions', 'Prop'], [{ kind: 'sort', ref: { s: 1 } }, 'Type', 'the sort of data types', 'Type']]
+    .forEach(([it, l, ty, dt]) => { if (match(l)) bg.append(item(it, l, ty, dt)) });
+  if (bg.children.length > 1) box.append(bg);
+  const groups = [['Types', x => x.kind === 'ind'], ['Constructors', x => x.kind === 'ctor'], ['Definitions', x => x.kind === 'def' && !x.generated], ['Theorems', x => x.kind === 'thm' || x.kind === 'axiom'], ['Eliminators', x => x.kind === 'rec' || x.generated]];
+  for (const [title, f] of groups) {
+    const g = h('div', { class: 'group' }, h('h3', {}, title));
+    const ds = ENV.list.filter(x => f(x) && declAllowed(x, d) && match(dispName(x.name)));
+    if (title === 'Theorems') ds.reverse();
+    for (const x of ds) g.append(item({ kind: 'const', ref: { c: x.name } }, dispName(x.name), pp(x.type), dtree(resultType(x.type))));
+    if (ds.length) box.append(g);
+  }
+}
+
+// ------------------------------ inspector -----------------------------------
+function renderInspector() {
+  const box = $('inspector'); box.replaceChildren();
+  const d = curDecl(); if (!d || !S.R) return;
+  const R = S.R, scR = R.scopes.get(S.scope), w = curWork();
+  // goal + context
+  if (scR) {
+    const goal = betaAll(instMV(scR.goal));
+    const c = h('div', { class: 'card' }, h('h2', {}, S.scope === 's0' ? 'Goal' : 'Goal of this scope', h('span', { class: 'sub' }, shorten(scopeLabel(w, S.scope), 34))));
+    c.append(h('div', { class: 'typebox' }, bigGlyph(dtree(goal), 290, 96)));
+    const ctx = h('div', { class: 'ctx' });
+    for (const id of scR.ctx) { const L = local(id), key = R.localKey.get(id); ctx.append(h('div', { title: 'click to add a block', onclick: () => key && paletteClick({ kind: 'local', ref: { l: key }, label: L.name }) }, h('span', { class: 'n' }, L.name), ' : ', pp(betaAll(instMV(L.type))))) }
+    c.append(ctx, h('div', { class: 'goalline' }, h('b', {}, '⊢ '), pp(goal)));
+    box.append(c);
+  }
+  // selection
+  if (S.sel) {
+    const NR = R.nodes.get(S.scope + '/' + S.sel.id);
+    if (NR && S.sel.type === 'socket') box.append(socketCard(NR, S.sel.slot));
+    else if (NR) box.append(nodeCard(NR));
+  } else box.append(h('div', { class: 'card' }, h('p', {}, editable() ? 'Click an empty socket to see what fits it. Drag outputs (the shapes under blocks) into sockets.' : 'Reference view is read-only. Double-click fun blocks to look inside.')));
+  // status
+  const st = h('div', { class: 'card' }, h('h2', {}, 'Status'));
+  if (R.complete) st.append(h('p', { class: 'ok' }, '✓ Complete. The kernel re-checked the whole term.'));
+  for (const e of R.reachErrors) st.append(h('div', { class: 'err', style: 'cursor:pointer', onclick: () => jump(e.scope, e.node, e.slot) }, e.msg));
+  for (const NR of R.nodeErrors) st.append(h('div', { class: 'err', style: 'cursor:pointer', onclick: () => jump(NR.scope, NR.node.id) }, nodeTitle(NR.node) + ': ' + (NR.error || 'too many arguments')));
+  if (R.kernel && !R.kernel.ok) st.append(h('div', { class: 'err' }, 'Kernel: ' + R.kernel.msg));
+  if (R.unsolved) st.append(h('div', { class: 'err' }, 'Cannot infer ' + R.unsolved.join(', ') + '. Annotate a binder type (τ on fun blocks) or wire more.'));
+  if (R.openHoles.length) {
+    st.append(h('p', {}, R.openHoles.length + ' open socket(s):'));
+    const hl = h('div', { class: 'holes' });
+    for (const hh of R.openHoles.slice(0, 40)) {
+      const NR = R.nodes.get(hh.scope + '/' + hh.node), Sk = NR.sockets[hh.slot];
+      hl.append(h('button', { onclick: () => jump(hh.scope, hh.node, hh.slot) }, (hh.scope !== S.scope ? shorten(scopeLabel(w, hh.scope), 18) + ' › ' : '') + nodeTitle(NR.node) + ' · ' + shorten(pp(Sk.domF), 70)));
+    }
+    st.append(hl);
+  }
+  if (!R.complete && !R.openHoles.length && !R.reachErrors.length && !R.nodeErrors.length && !R.unsolved && !(R.kernel && !R.kernel.ok)) st.append(h('p', {}, 'Connect the goal.'));
+  box.append(st);
+}
+function jump(scope, node, slot) {
+  S.scope = scope; S.sel = slot === undefined ? { type: 'node', id: node } : { type: 'socket', id: node, slot };
+  const fresh = !S.views[viewKey()]; renderAll(); if (fresh) fitView();
+  const g = S.geom.get(node); if (!g) return;
+  const r = $('svg').getBoundingClientRect(), v = view();
+  v.x = r.width / 2 - v.k * (g.x + g.w / 2); v.y = r.height / 2 - v.k * (g.y + g.h / 2); applyView();
+}
+// Suggestions are pre-filtered cheaply, then each one is confirmed with the same
+// trial a drop runs, so everything listed really can be inserted.
+let SUGG_CACHE = { key: null, list: null };
+function verifiedSuggestions(destId, slot) {
+  const key = JSON.stringify(curWork()) + '|' + S.scope + '|' + destId + '|' + slot;
+  if (SUGG_CACHE.key === key) return SUGG_CACHE.list;
+  const work = curWork(), base = baseErrs(), out = [];
+  const t0 = performance.now();
+  for (const s of suggestFor(S.R, S.scope, destId, slot, 60)) {
+    if (s.builder && s.kind !== 'sort') { out.push(s); continue }
+    if (performance.now() - t0 > 900) break;
+    const n = { id: 'trial', kind: 'head', head: s.ref, arity: s.arity || 0, inputs: Array(s.arity || 0).fill(null), x: 0, y: 0 };
+    if (trialPlace(work, S.scope, destId, slot, n, base).ok) out.push(s);
+    if (out.length >= 36) break;
+  }
+  SUGG_CACHE = { key, list: out };
+  return out;
+}
+function socketCard(NR, slot) {
+  const Sk = NR.sockets[slot];
+  const c = h('div', { class: 'card' }, h('h2', {}, 'Socket', h('span', { class: 'sub' }, nodeTitle(NR.node) + ' · ' + (Sk?.name || 'input ' + (slot + 1)))));
+  if (!Sk) return c;
+  if (Sk.domF) c.append(h('div', { class: 'typebox' }, bigGlyph(dtree(Sk.domF), 290, 90)), h('div', { class: 'goalline' }, h('b', {}, 'expects '), pp(Sk.domF)));
+  if (Sk.status === 'auto') c.append(h('p', {}, 'Filled in automatically: the blocks already wired below force this value, so there is nothing to choose.'), h('div', { class: 'goalline' }, h('b', {}, ':= '), pp(Sk.pinned)));
+  if (Sk.status === 'error') c.append(h('div', { class: 'err' }, Sk.msg || 'mismatch'));
+  if (NR.node.inputs[slot]) {
+    const src = findNode(NR.node.inputs[slot]);
+    if (src) c.append(h('p', {}, 'Connected from: ', h('b', {}, nodeTitle(src))));
+    if (editable()) c.append(h('div', { class: 'row' }, h('button', { onclick: () => disconnect(NR.node.id, slot) }, 'Disconnect')));
+    return c;
+  }
+  if (!editable()) return c;
+  c.append(h('p', {}, 'Things that fit (click to insert):'));
+  const list = h('div', { class: 'sugg' });
+  const sug = verifiedSuggestions(NR.node.id, slot);
+  for (const s of sug) {
+    const label = s.builder ? s.label : s.label + (s.arity ? ' ' + Array(s.arity).fill('_').join(' ') : '');
+    list.append(h('button', { class: (s.exact ? '' : 'maybe ') + (s.builder ? 'builder' : ''), title: s.result ? 'gives ' + s.result : '', onclick: () => applyInto({ kind: s.kind === 'local' ? 'local' : s.kind === 'sort' ? 'sort' : s.builder ? s.kind : 'const', ref: s.ref, names: s.names, arity: s.arity, label: s.label }, NR.node.id, slot) },
+      shorten(label, 34), h('span', { class: 'a' }, s.builder ? 'builder' : s.local ? 'local' : s.exact ? (s.generic ? 'eliminator' : '') : 'maybe')));
+  }
+  if (!sug.length) list.append(h('p', {}, 'Nothing in scope fits directly.'));
+  c.append(list);
+  return c;
+}
+function nodeCard(NR) {
+  const n = NR.node;
+  const c = h('div', { class: 'card' }, h('h2', {}, nodeTitle(n), h('span', { class: 'sub' }, nodeSub(n, NR))));
+  if (NR.typeF) c.append(h('div', { class: 'typebox' }, bigGlyph(dtree(NR.typeF), 290, 90)), h('div', { class: 'goalline' }, h('b', {}, 'output : '), pp(NR.typeF)));
+  if (n.kind === 'head' && n.head.c) { const d = ENV.get(n.head.c); if (d) c.append(h('p', { class: 'mono', style: 'font-size:11px' }, dispName(d.name) + ' : ' + pp(d.type))) }
+  if (NR.term && n.kind === 'head' && n.arity) c.append(h('p', { class: 'mono', style: 'font-size:11px' }, 'term: ' + shorten(pp(NR.term), 300)));
+  if (NR.error) c.append(h('div', { class: 'err' }, NR.error));
+  const row = h('div', { class: 'row' });
+  if ((n.kind === 'lam' || n.kind === 'pi')) {
+    row.append(h('button', { onclick: () => enterScope(n.scope) }, 'Open scope ↘'));
+    if (editable()) {
+      const inp = h('input', { value: n.names.join(' '), title: 'binder names (space separated)' });
+      inp.onchange = () => { const ns = inp.value.trim().split(/\s+/).filter(Boolean).map(s => s.replace(/[^\p{L}\p{N}_'₀-₉]/gu, '') || 'x'); if (ns.length) { setBinderCount(curWork(), n, ns.length); n.names = ns; refresh() } };
+      c.append(h('p', {}, 'Binder names:'), h('div', { class: 'row' }, inp));
+    }
+  }
+  if (editable() && n.kind !== 'goal') row.append(h('button', { onclick: () => deleteNode(n.id) }, 'Delete block'));
+  if (row.children.length) c.append(row);
+  return c;
+}
+
+// ------------------------------ bottom panel --------------------------------
+function renderBottom() {
+  const pre = $('termOut'); const d = curDecl();
+  $('tabTerm').classList.toggle('on', S.bottom === 'term'); $('tabSource').classList.toggle('on', S.bottom === 'source');
+  if (!d) { pre.textContent = ''; return }
+  if (S.bottom === 'term') {
+    if (!S.R) { pre.textContent = dispName(d.name) + ' : ' + pp(d.type); return }
+    const t = S.R.term;
+    let txt = '';
+    try { txt = (S.R.decl.kind === 'def' ? 'def ' : 'theorem ') + dispName(d.name) + ' : ' + pp(d.type) + ' :=\n  ' + (t ? ppLong(t, [], 2) : '?').replace(/\n/g, '\n  ') } catch (e) { txt = String(e) }
+    pre.textContent = txt;
+  } else {
+    const hidden = d.kind === 'thm' && d.value && !S.store.solved[d.name] && !S.revealed[d.name] && S.R;
+    if (hidden) { pre.replaceChildren(h('div', { class: 'reveal' }, 'The library proof is hidden until you build one. ', h('button', { onclick: () => { S.revealed[d.name] = true; renderBottom() } }, 'Reveal anyway'))); return }
+    pre.textContent = d.src ? d.src.text : '(generated)';
+  }
+}
+
+// ------------------------------ inductive info -----------------------------
+function renderInfoCard(d) {
+  const box = $('indcard'); box.replaceChildren(); if (!d) return;
+  const ind = d.kind === 'ind' ? d : d.ind ? ENV.get(d.ind) : null;
+  const b = h('div', { class: 'box' });
+  const row = (x) => h('div', { class: 'ctor' }, miniGlyph(dtree(resultType(x.type)), 34), h('code', {}, dispName(x.name) + ' : ' + pp(x.type)));
+  if (ind) {
+    b.append(h('h2', {}, dispName(ind.name)), h('p', {}, 'An inductive type. Its constructors are the only ways to build values; its recursor is the only way to use them. Both are generated from the declaration below — nothing about it is built in.'));
+    b.append(row(ind));
+    b.append(h('h3', {}, 'Constructors')); ind.ctors.forEach(c => b.append(row(ENV.get(c))));
+    b.append(h('h3', {}, 'Eliminators (generated)')); [ind.name + '.rec', ind.name + '.casesOn'].forEach(n => ENV.get(n) && b.append(row(ENV.get(n))));
+    if (ind.src) b.append(h('h3', {}, 'Declaration'), h('pre', { class: 'mono', style: 'background:#f4f6fa;padding:10px;border-radius:8px;white-space:pre-wrap' }, ind.src.text));
+  } else {
+    b.append(h('h2', {}, dispName(d.name)), row(d), h('p', {}, d.kind === 'axiom' ? 'An axiom: assumed, not built.' : ''));
+  }
+  box.append(b);
+}
+
+// ------------------------------ toast ---------------------------------------
+let toastT = 0;
+function toast(msg, kind) { const t = $('toast'); t.textContent = msg; t.className = 'toast show ' + (kind || ''); clearTimeout(toastT); toastT = setTimeout(() => t.className = 'toast', kind === 'bad' ? 4200 : 2200) }
+
+// ------------------------------ library modal -------------------------------
+let LIBDRAFT = null, LIBFILE = 0;
+function openLibModal() { LIBDRAFT = S.lib.slice(); LIBFILE = 1; syncLibModal(); $('libModal').hidden = false }
+function syncLibModal() {
+  for (const b of $('libTabs').children) b.classList.toggle('on', +b.dataset.f === LIBFILE);
+  $('libText').value = LIBDRAFT[LIBFILE];
+  $('libErrs').replaceChildren(...S.loadErrors.map(e => h('div', {}, `${e.file}:${e.line}  ${e.decl ? e.decl + ': ' : ''}${e.msg.split('\n')[0]}`)));
+  if (!S.loadErrors.length) $('libErrs').textContent = 'Library loaded without errors · ' + ENV.list.length + ' declarations, all kernel-checked.';
+}
+
+// ------------------------------ boot ----------------------------------------
+function boot() {
+  const saved = loadStore();
+  S.lib = saved.lib || DEFAULT_LIB.slice(); S.libEdited = !!saved.lib;
+  S.store = { works: saved.works || {}, solved: saved.solved || {} };
+  applyLibrary();
+  const svg = $('svg');
+  svg.addEventListener('pointerdown', onPointerDown);
+  svg.addEventListener('pointermove', onPointerMove);
+  svg.addEventListener('pointerup', onPointerUp);
+  svg.addEventListener('pointercancel', () => { DRAG?.path?.remove(); DRAG = null; S.compat = null; applyCompat() });
+  svg.addEventListener('dblclick', onDblClick);
+  svg.addEventListener('pointerover', e => { if (DRAG) return; const g = e.target.closest && e.target.closest('#nodes [data-node]'); const id = g ? g.dataset.node : null; if (id !== S.hover) { S.hover = id; renderWires() } });
+  svg.addEventListener('pointerleave', () => { if (S.hover) { S.hover = null; renderWires() } });
+  svg.addEventListener('click', onCtl);
+  svg.addEventListener('wheel', onWheel, { passive: false });
+  $('search').oninput = () => { S.search = $('search').value; renderPalette() };
+  $('tabBlocks').onclick = () => { $('tabBlocks').classList.add('on'); $('tabLevels').classList.remove('on'); $('paneBlocks').hidden = false; $('paneLevels').hidden = true };
+  $('tabLevels').onclick = () => { $('tabLevels').classList.add('on'); $('tabBlocks').classList.remove('on'); $('paneLevels').hidden = false; $('paneBlocks').hidden = true };
+  $('tabTerm').onclick = () => { S.bottom = 'term'; renderBottom() };
+  $('tabSource').onclick = () => { S.bottom = 'source'; renderBottom() };
+  for (const b of $('modes').children) b.onclick = () => { if (b.disabled) return; S.store.works[S.decl].mode = b.dataset.mode; S.scope = 's0'; S.sel = null; cancelPick(); refresh() };
+  $('fit').onclick = fitView;
+  $('hintsBtn').onclick = () => { S.showHints = !S.showHints; $('hintsBtn').setAttribute('aria-pressed', String(S.showHints)); $('hintsBtn').classList.toggle('on', S.showHints); applyHints() };
+  $('hintsBtn').classList.add('on');
+  $('tidy').onclick = () => { layoutScope(curScope()); renderCanvas(); fitView(); saveStore() };
+  $('clearWork').onclick = () => { const e = S.store.works[S.decl]; const m = e.mode; e[m] = null; S.scope = 's0'; S.sel = null; delete S.views[viewKey()]; refresh(true); toast('Restarted.', '') };
+  let resetArm = 0;
+  $('resetAll').onclick = () => { if (Date.now() - resetArm > 2500) { resetArm = Date.now(); toast('Click again to forget all progress.', 'bad'); return } localStorage.removeItem(STORE_KEY); S.store = { works: {}, solved: {} }; S.views = {}; renderLevels(); openDecl(defaultDecl()); toast('Progress cleared.', '') };
+  $('editLib').onclick = openLibModal;
+  $('libCancel').onclick = () => { $('libModal').hidden = true };
+  for (const b of $('libTabs').children) b.onclick = () => { LIBDRAFT[LIBFILE] = $('libText').value; LIBFILE = +b.dataset.f; syncLibModal() };
+  $('libDefault').onclick = () => { LIBDRAFT = DEFAULT_LIB.slice(); syncLibModal() };
+  $('libApply').onclick = () => {
+    LIBDRAFT[LIBFILE] = $('libText').value;
+    S.lib = LIBDRAFT.slice(); S.libEdited = S.lib[0] !== DEFAULT_LIB[0] || S.lib[1] !== DEFAULT_LIB[1];
+    const errs = applyLibrary();
+    syncLibModal();
+    if (!ENV.get(S.decl)) S.decl = defaultDecl();
+    openDecl(S.decl);
+    if (!errs.length) { $('libModal').hidden = true; toast('Library loaded · ' + ENV.list.length + ' declarations kernel-checked.', 'good') }
+  };
+  window.addEventListener('keydown', e => {
+    if (e.target.closest && e.target.closest('input,textarea')) return;
+    if ((e.key === 'Delete' || e.key === 'Backspace') && S.sel?.type === 'node') { deleteNode(S.sel.id); e.preventDefault() }
+    else if (e.key === 'Delete' || e.key === 'Backspace') { if (S.sel?.type === 'socket') { disconnect(S.sel.id, S.sel.slot); e.preventDefault() } }
+    else if ((e.metaKey || e.ctrlKey) && (e.key === 'z' || e.key === 'Z')) { undo(); e.preventDefault() }
+    else if (e.key === 'Escape') { cancelPick(); select(null) }
+    else if (e.key === 'f' || e.key === 'F') fitView();
+  });
+  window.addEventListener('resize', () => applyView());
+  (function anim(ms) { for (const [e, t, x, y, w, hh] of ANIM) if (e.isConnected) e.setAttribute('d', glyph(t, x, y, w, hh, ms * .004)); requestAnimationFrame(anim) })(0);
+  openDecl(saved.decl && ENV.get(saved.decl) ? saved.decl : defaultDecl());
+}
+window.ShapeBlocks = { S, ENV: () => ENV, openDecl, connect, applyInto, elabWork, undo };
+boot();
