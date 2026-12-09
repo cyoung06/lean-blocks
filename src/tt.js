@@ -682,6 +682,21 @@ function addInductive(spec, src) {
       ind.parts.push({ k, name: pname, field: LCTX.get(f.id).name });
     });
   }
+  // T.open : {params} {C} (t : T params) (case_c : Π fields_c, C)… : C
+  // "Open the box": prove C by assuming each constructor's contents. Allowed
+  // into any C for large elimination, otherwise only into propositions.
+  if (idx.length === 0) {
+    const C = newFVar('C', Sort(large ? REC_LEVEL : 0), null, 'implicit');
+    const t = newFVar('t', mkApps(Const(name), params));
+    const cases = ctorInfo.map(ci => newFVar(short(ci.c.name), mkPi(ci.fields, C)));
+    const tm = newFVar('_', mkApps(Const(name), params));
+    const motive = mkLam([tm], C);
+    const binders = [...params, C, t, ...cases];
+    const bi = i => i <= P ? 'implicit' : 'default';
+    const value = mkLam(binders, mkApps(Const(name + '.casesOn'), [...params, motive, t, ...cases]), bi);
+    const type = mkPi(binders, C, bi);
+    try { kernelCheck(type, value); ENV.add({ name: name + '.open', kind: 'def', type, value, height: 2, src, generated: true, openOf: name }); ind.open = name + '.open' } catch (e) { }
+  }
   return ind;
 }
 

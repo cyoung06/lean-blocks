@@ -140,6 +140,29 @@ function partsOf(NR) {
     return { ...p, ty };
   }).filter(p => p.ty);
 }
+// Sealed propositions (no extractable parts) can be *opened* while proving
+// another proposition: Exists → one case (w, h), Or → two cases, False → none.
+function openableOf(NR) {
+  if (!NR || !NR.typeF || !NR.term || NR.error) return null;
+  let w; try { w = whnf(instMV(NR.typeF)) } catch (e) { return null }
+  const h = getAppFn(w); if (h.t !== 'const') return null;
+  const d = ENV.get(h.n);
+  if (!d || d.kind !== 'ind' || d.level !== 0 || !d.open || !declAllowed(ENV.get(d.open), curDecl())) return null;
+  if (d.ctors.length === 1 && (d.parts || []).length) return null; // takes parts instead (e.g. And)
+  if (d.ctors.length === 1 && !ENV.get(d.ctors[0]).nfields) return null; // nothing inside (True)
+  return d;
+}
+function fieldNames(ctorName) {
+  const c = ENV.get(ctorName); let t = c.type; const out = [];
+  for (let i = 0; i < c.nparams && t.t === 'pi'; i++) t = instantiate(t.body, newFVar(t.name, t.dom));
+  while (t.t === 'pi') {
+    let nm = t.name && t.name !== '_' ? t.name : null;
+    if (!nm) { let isProp = false; try { isProp = sortOf(inferType(t.dom)) === 0 } catch (e) { } nm = isProp ? 'h' : 'x' }
+    let base = nm, k = 2; while (out.includes(nm)) nm = base + k++;
+    out.push(nm); t = instantiate(t.body, newFVar(nm, t.dom));
+  }
+  return out;
+}
 function moldEl(parent, dt, x, y, w, h, opts = {}) {
   const c = opts.stroke || col(dt);
   const g = el('g', { class: 'mold' }, parent);
@@ -473,6 +496,16 @@ function drawNode(gN, n, NR) {
       tileEl(pg, pdt, 0, 0, 22, 20);
       el('title', {}, pg).textContent = `part ${p.k + 1}: ${pp(p.ty)}\n(drag into a socket to use just this part)`;
     });
+    const opn = !shp.mold && editable() ? openableOf(NR) : null;
+    if (opn) {
+      const px = W / 2 + ow / 2 + 24;
+      el('path', { d: `M${W / 2 + ow / 2 + 2} ${oy} L${px - 13} ${oy}`, class: 'partlink' }, g);
+      const og2 = el('g', { class: 'part openh', 'data-open': n.id + ':' + opn.name, transform: `translate(${px},${oy})` }, g);
+      el('rect', { x: -15, y: -15, width: 30, height: 30, rx: 6, class: 'partbg' }, og2);
+      el('path', { d: 'M-9 -2 L-9 9 L9 9 L9 -2 Z M-11 -7 L11 -7 L11 -2 L-11 -2 Z', class: 'boxicon' }, og2);
+      const k = opn.ctors.length;
+      el('title', {}, og2).textContent = `open this ${dispName(opn.name)}: drag into the socket you are proving.\n` + (k === 0 ? 'No cases: it proves that socket immediately.' : k === 1 ? 'You get its contents (' + fieldNames(opn.ctors[0]).join(', ') + ') inside a new scope.' : `Splits into ${k} cases.`);
+    }
   }
   S.geom.set(n.id, geo);
 }
@@ -681,6 +714,50 @@ function computeCompat(src) {
   };
   setTimeout(step, 0);
 }
+function computeCompatNode(makeNode_, srcId) {
+  const job = ++COMPAT_JOB;
+  S.compat = new Map();
+  const work = curWork(), sc = curScope(), base = baseErrs(), todo = [];
+  for (const n of sc.nodes) n.inputs.forEach((x, i) => {
+    if (x) return;
+    const Sk = S.R.nodes.get(S.scope + '/' + n.id)?.sockets[i];
+    if (!Sk || !Sk.dom) return;
+    if (n.id === srcId || dependsOn(sc, srcId, n.id)) { S.compat.set(n.id + ':' + i, 'cycle'); return }
+    S.compat.set(n.id + ':' + i, 'pending'); todo.push([n.id, i]);
+  });
+  applyCompat();
+  const step = () => {
+    if (job !== COMPAT_JOB || !S.compat) return;
+    const t0 = performance.now();
+    while (todo.length && performance.now() - t0 < 14) { const [id, i] = todo.shift(); S.compat.set(id + ':' + i, trialPlace(work, S.scope, id, i, makeNode_(), base).ok ? 'yes' : 'no') }
+    applyCompat();
+    if (todo.length) setTimeout(step, 0);
+  };
+  setTimeout(step, 0);
+}
+// Open a sealed proposition into socket (destId, slot): T.open src (fun fields => □) …
+function openInto(destId, slot, srcId, ind) {
+  const sc = curScope(), made = [];
+  const O = makeNode({ kind: 'const', ref: { c: ind.open }, arity: 1 + ind.ctors.length }, 0, 0); made.push(O.id);
+  O.inputs[0] = srcId;
+  const taken = new Set((S.R.scopes.get(S.scope)?.ctx || []).map(id => local(id)?.name));
+  const fresh = nm => { let n = nm, k = 2; while (taken.has(n)) n = nm + k++; taken.add(n); return n };
+  const lams = ind.ctors.map((c, i) => {
+    const names = fieldNames(c).map(fresh);
+    if (!names.length) return null;
+    const L = makeNode({ kind: 'lam', names }, 0, 0); made.push(L.id);
+    O.inputs[1 + i] = L.id;
+    return L;
+  });
+  if (!connect(destId, slot, O.id)) { removeNodes(curWork(), sc, new Set(made)); refresh(); return }
+  placeAbove(O, destId, slot); renderAll();
+  lams.forEach((L, i) => { if (L) placeAbove(L, O.id, 1 + i) });
+  renderAll(); saveStore();
+  const live = lams.filter(Boolean);
+  if (!ind.ctors.length) toast(`Done: ${dispName(ind.name)} has no cases, so it proves this socket by itself.`, 'good');
+  else if (live.length === 1 && ind.ctors.length === 1) { enterScope(live[0].scope); toast(`Opened. You now have ${live[0].names.join(', ')}. Prove the same goal here.`, 'good') }
+  else toast(`Split into ${ind.ctors.length} cases. Open each fun block and prove the goal in each.`, 'good');
+}
 function startWire(src, e, detached) {
   DRAG = { type: 'wire', src, moved: !!detached, detached, sx: e.clientX, sy: e.clientY, pid: e.pointerId };
   computeCompat(src);
@@ -691,6 +768,13 @@ function onPointerDown(e) {
   if (t.closest('[data-ctl]')) return;
   const out = t.closest('[data-out]'), sock = t.closest('[data-socket]'), grab = t.closest('[data-grab]'), part = t.closest('[data-part]');
   const p = toWorld(e);
+  const opnH = t.closest('[data-open]');
+  if (opnH && editable()) {
+    const cut = opnH.dataset.open.indexOf(':'), srcId = opnH.dataset.open.slice(0, cut), ind = ENV.get(opnH.dataset.open.slice(cut + 1));
+    DRAG = { type: 'wire', src: srcId, open: ind, moved: false, sx: e.clientX, sy: e.clientY, pid: e.pointerId };
+    computeCompatNode(() => ({ id: 'trialOpen', kind: 'head', head: { c: ind.open }, arity: 1 + ind.ctors.length, inputs: [srcId, ...ind.ctors.map(() => null)], x: 0, y: 0 }), srcId);
+    $('svg').setPointerCapture(e.pointerId); e.preventDefault(); return;
+  }
   if (part && editable()) {
     const cut = part.dataset.part.indexOf(':'), srcId = part.dataset.part.slice(0, cut), pname = part.dataset.part.slice(cut + 1);
     const src = findNode(srcId); if (!src) return;
@@ -752,6 +836,7 @@ function onPointerUp(e) {
     }
     case 'wire': {
       D.path?.remove();
+      if (!D.moved && D.open) { renderAll(); toast('Drag the box into the socket you want to prove.', ''); break }
       if (!D.moved && D.auto) { S.sel = { type: 'node', id: D.auto }; cancelPick(); renderAll(); toast('Part taken out as its own block.', ''); break }
       if (!D.moved) {
         if (S.sel && S.sel.type === 'socket' && S.fits && S.fits.dest === S.sel.id && S.fits.slot === S.sel.slot && ['visible', 'unfold', 'wild'].includes(S.fits.map.get(D.src))) { connect(S.sel.id, S.sel.slot, D.src); break }
@@ -760,6 +845,7 @@ function onPointerUp(e) {
       }
       const tgt = socketAt(p);
       S.compat = null;
+      if (D.open) { if (tgt && !findNode(tgt.id).inputs[tgt.slot]) openInto(tgt.id, tgt.slot, D.src, D.open); else renderAll(); break }
       if (D.auto) { // a part was dragged: keep its projection block only if it got connected
         const ok = tgt && !findNode(tgt.id).inputs[tgt.slot] && connect(tgt.id, tgt.slot, D.src);
         if (!ok) { removeNodes(curWork(), curScope(), new Set([D.auto])); refresh() }

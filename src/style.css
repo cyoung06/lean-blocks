@@ -152,3 +152,5 @@ button.on{background:#e1ebf7;border-color:#93abc8;color:#2f5687}
 .partbg{fill:#fff;stroke:#c3cede;stroke-dasharray:2 2}
 .part:hover .partbg{stroke:#4f7aa8;stroke-dasharray:none}
 .partlink{stroke:#c3cede;stroke-width:1.2;stroke-dasharray:2 3;fill:none;pointer-events:none}
+.boxicon{fill:#fff3dc;stroke:#b98a3a;stroke-width:1.3;stroke-linejoin:round}
+.openh:hover .partbg{stroke:#b98a3a}
