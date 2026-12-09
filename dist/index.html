@@ -154,6 +154,7 @@ main{display:flex;flex-direction:column;min-width:0;min-height:0}
 button.on{background:#e1ebf7;border-color:#93abc8;color:#2f5687}
 .node.f-weak .out .tile{stroke:#7fb79f!important;stroke-dasharray:3 2}
 .node.f-weak{opacity:.75}
+.out.is-mold:hover .tile{stroke-width:3}
 
 </style>
 </head>
@@ -2242,7 +2243,31 @@ function tileEl(parent, dt, x, y, w, h, opts = {}) {
   if (unknownT(dt)) ANIM.push([e, dt, x, y, w, h]);
   return e;
 }
-function miniGlyph(dt, size = 22) {
+// A block whose output is itself a type (a statement) is drawn as a hollow
+// MOLD of that type's shape: the shape its proofs/values will have.
+function sortOf(t) { try { const w = whnf(instMV(t)); return w.t === 'sort' ? w.l : null } catch (e) { return null } }
+function outShape(NR) {
+  const lvl = NR && NR.typeF ? sortOf(NR.typeF) : null;
+  if (lvl !== null && NR.term) {
+    const term = safe(() => betaAll(instMV(NR.term)));
+    if (term) return { dt: dtree(term), mold: true, label: (lvl === 0 ? 'statement ' : 'type ') + pp(term) };
+  }
+  return { dt: dtree(NR && NR.typeF), mold: false, label: NR && NR.typeF ? pp(NR.typeF) : '?' };
+}
+function moldEl(parent, dt, x, y, w, h, opts = {}) {
+  const c = opts.stroke || col(dt);
+  const g = el('g', { class: 'mold' }, parent);
+  const outer = el('path', { d: glyph(dt, x, y, w, h), class: 'tile', fill: opts.fill || '#ffffff', stroke: c, 'stroke-width': 2 }, g);
+  el('path', { d: glyph(dt, x, y, w * .74, h * .7), fill: 'none', stroke: c, 'stroke-width': 1, opacity: .55, 'stroke-linejoin': 'round', 'pointer-events': 'none' }, g);
+  if (unknownT(dt)) ANIM.push([outer, dt, x, y, w, h]);
+  return outer;
+}
+function miniGlyph(dt, size = 22, mold = false) {
+  if (mold) {
+    const sv = el('svg', { width: size + 4, height: size + 4, viewBox: `0 0 ${size + 4} ${size + 4}` });
+    moldEl(sv, dt, (size + 4) / 2, (size + 4) / 2, size * .82, size * .82);
+    return sv;
+  }
   const s = el('svg', { width: size + 4, height: size + 4, viewBox: `0 0 ${size + 4} ${size + 4}` });
   const [w, h] = Array.isArray(dt) ? [size, size * .8] : [size * .8, size * .8];
   el('path', { d: glyph(dt, (size + 4) / 2, (size + 4) / 2, w, h), fill: col(dt) + '38', stroke: col(dt), 'stroke-width': 1.2, 'stroke-linejoin': 'round' }, s);
@@ -2504,8 +2529,15 @@ function drawNode(gN, n, NR) {
     const sg = el('g', { class: cls, transform: `translate(${cx},${cy})`, 'data-socket': n.id, 'data-slot': i }, g);
     el('rect', { class: 'hit', x: -SOCK_W / 2 + 6, y: -26, width: SOCK_W - 12, height: 52 }, sg);
     const c = col(dt);
+    const takesType = Sk && Sk.domF && sortOf(Sk.domF) !== null;
+    if (takesType) {
+      const srcNR = filled ? S.R.nodes.get(S.scope + '/' + n.inputs[i]) : null;
+      const sdt = srcNR ? outShape(srcNR).dt : dt;
+      moldEl(sg, sdt, 0, 0, ...gsize(sdt), { fill: filled ? col(sdt) + '22' : '#f8faff', stroke: filled ? col(sdt) : '#93a7c0' });
+    } else
     tileEl(sg, dt, 0, 0, gw, gh, { fill: filled ? c + '48' : auto ? c + '1c' : '#f8faff', stroke: filled || auto ? c : '#93a7c0' });
-    const label = (Sk ? (Sk.name && Sk.name !== '_' && Sk.name !== 'goal' ? Sk.name + (Sk.pinned ? ' := ' : ' : ') : (Sk.pinned ? ':= ' : '')) + (Sk.pinned ? pp(Sk.pinned) : Sk.domF ? pp(Sk.domF) : '?') : '');
+    const sortLbl = Sk && Sk.domF && sortOf(Sk.domF) !== null ? (sortOf(Sk.domF) === 1 ? 'a statement' : sortOf(Sk.domF) === 1 ? 'a type' : 'a statement or type') : null;
+    const label = (Sk ? (Sk.name && Sk.name !== '_' && Sk.name !== 'goal' ? Sk.name + (Sk.pinned ? ' := ' : ' : ') : (Sk.pinned ? ':= ' : '')) + (Sk.pinned ? pp(Sk.pinned) : sortLbl ? sortLbl : Sk.domF ? pp(Sk.domF) : '?') : '');
     const lt = el('text', { class: 'slabel' + (Sk && Sk.status === 'error' ? ' err' : ''), x: cx, y: cy + 33 }, g); lt.textContent = shorten(label, 19);
     el('title', {}, sg).textContent = label + (Sk && Sk.msg ? '\n\n' + Sk.msg : '') + (filled ? '\n(drag to detach)' : auto ? '\n(filled in automatically: the rest of the graph forces this value)' : '\n(click for suggestions)');
     geo.sockets.push({ x: n.x + cx, y: n.y + cy, w: gw, h: gh });
@@ -2536,15 +2568,15 @@ function drawNode(gN, n, NR) {
   }
   // output
   if (n.kind !== 'goal' && NR) {
-    const dt = dtree(NR.typeF);
+    const shp = outShape(NR), dt = shp.dt;
     const [ow, oh] = gsize(dt);
     const oy = H + oh / 2 - 8;
-    const og = el('g', { class: 'out', 'data-out': n.id, transform: `translate(${W / 2},${oy})` }, g);
+    const og = el('g', { class: 'out' + (shp.mold ? ' is-mold' : ''), 'data-out': n.id, transform: `translate(${W / 2},${oy})` }, g);
     el('rect', { x: -ow / 2 - 6, y: -oh / 2 - 4, width: ow + 12, height: oh + 8, fill: 'transparent' }, og);
-    const t = tileEl(og, dt, 0, 0, ow, oh);
+    const t = shp.mold ? moldEl(og, dt, 0, 0, ow, oh) : tileEl(og, dt, 0, 0, ow, oh);
     if (S.pick === n.id) { t.setAttribute('stroke-width', 3.2); t.setAttribute('stroke', '#2d5e96') }
-    el('title', {}, og).textContent = (NR.typeF ? pp(NR.typeF) : '?') + '\n(drag into a socket)';
-    const ol = el('text', { class: 'olabel', x: W / 2, y: oy + oh / 2 + 14 }, g); ol.textContent = shorten(NR.typeF ? pp(NR.typeF) : '?', 44);
+    el('title', {}, og).textContent = shp.label + (shp.mold ? '\n(a statement: hollow = the type itself, solid = a proof of it)' : '') + '\n(drag into a socket)';
+    const ol = el('text', { class: 'olabel', x: W / 2, y: oy + oh / 2 + 14 }, g); ol.textContent = shorten(shp.label, 44);
     geo.out = { x: n.x + W / 2, y: n.y + oy, w: ow, h: oh };
   }
   S.geom.set(n.id, geo);
@@ -2570,7 +2602,7 @@ function renderWires() {
     const a = S.geom.get(src), b = S.geom.get(n.id);
     if (!a || !a.out || !b || !b.sockets[i]) return;
     const SN = S.R.nodes.get(S.scope + '/' + src), Sk = S.R.nodes.get(S.scope + '/' + n.id)?.sockets[i];
-    const attrs = { d: wirePath(a.out, b.sockets[i]), class: 'wire' + (Sk && Sk.status === 'error' ? ' err' : ''), stroke: col(dtree(SN?.typeF)) };
+    const attrs = { d: wirePath(a.out, b.sockets[i]), class: 'wire' + (Sk && Sk.status === 'error' ? ' err' : ''), stroke: col(outShape(SN).dt) };
     const p = el('path', attrs, gW);
     if (n.kind === 'lam' || n.kind === 'pi') p.setAttribute('stroke-dasharray', '5 4');
     if (focus.has(src) || focus.has(n.id)) {
@@ -2958,7 +2990,7 @@ function renderPalette() {
   if (!S.R || !d) { box.append(h('p', { class: 'card' }, 'Open a theorem or definition to build with blocks.')); return }
   const q = S.search.toLowerCase();
   const match = s => !q || s.toLowerCase().includes(q);
-  const item = (it, label, typ, dt, cls = '') => h('div', { class: 'item ' + cls, title: typ, onpointerdown: e => startPaletteDrag({ ...it, label }, e) }, miniGlyph(dt), h('div', { class: 'tx' }, h('span', { class: 'nm' }, label), typ ? h('span', { class: 'ty' }, typ) : null));
+  const item = (it, label, typ, dt, cls = '', mold = false) => h('div', { class: 'item ' + cls, title: typ, onpointerdown: e => startPaletteDrag({ ...it, label }, e) }, miniGlyph(dt, 22, mold), h('div', { class: 'tx' }, h('span', { class: 'nm' }, label), typ ? h('span', { class: 'ty' }, typ) : null));
   // context
   const scR = S.R.scopes.get(S.scope);
   if (scR) {
@@ -2975,7 +3007,7 @@ function renderPalette() {
     const g = h('div', { class: 'group' }, h('h3', {}, title));
     const ds = ENV.list.filter(x => f(x) && declAllowed(x, d) && match(dispName(x.name)));
     if (title === 'Theorems') ds.reverse();
-    for (const x of ds) g.append(item({ kind: 'const', ref: { c: x.name } }, dispName(x.name), pp(x.type), dtree(resultType(x.type))));
+    for (const x of ds) { const rt = resultType(x.type), isT = sortOf(rt) !== null; g.append(item({ kind: 'const', ref: { c: x.name } }, dispName(x.name), pp(x.type), isT ? dispName(x.name) : dtree(rt), '', isT)) }
     if (ds.length) box.append(g);
   }
 }
