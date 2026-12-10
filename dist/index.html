@@ -187,6 +187,13 @@ svg path{fill-rule:evenodd}
 .confetti{position:absolute;inset:0;pointer-events:none}
 .confetti i{position:absolute;top:-14px;width:9px;height:13px;opacity:.9;animation:fall linear forwards}
 @keyframes fall{to{transform:translateY(110vh) rotate(720deg);opacity:.2}}
+.defsec{margin-top:8px;border-top:1px dashed #dde3ec;padding-top:6px}
+.defsec .goalline{margin:3px 0;font-size:11.5px}
+.defsec details{margin-top:6px;font-size:12px;color:var(--muted)}
+.defsec summary{cursor:pointer}
+.srcpre{background:#f4f6fa;border-radius:6px;padding:8px;font:11px/1.5 ui-monospace,monospace;white-space:pre-wrap;color:var(--ink);margin:6px 0 0}
+.backbtn{background:#fff5df!important;border-color:#e2c27f!important;color:#7a5410}
+.tex-t b{color:var(--good)}.tex-f b{color:var(--bad)}
 
 </style>
 </head>
@@ -2554,7 +2561,7 @@ function ppLong(t, names = [], ind = 0, width = 88) {
 
 // ------------------------------ state ---------------------------------------
 const STORE_KEY = 'shapeblocks.v1';
-const S = { typeStyle: localStorage.getItem('shapeblocks.typeStyle') || 'blueprint', showHints: true, fits: null, hints: null, lib: null, libEdited: false, loadErrors: [], decl: null, store: { works: {}, solved: {} }, scope: 's0', R: null, sel: null, pick: null, views: {}, compat: null, refCache: new Map(), hist: {}, bottom: 'term', revealed: {}, geom: new Map(), search: '' };
+const S = { back: [], typeStyle: localStorage.getItem('shapeblocks.typeStyle') || 'blueprint', showHints: true, fits: null, hints: null, lib: null, libEdited: false, loadErrors: [], decl: null, store: { works: {}, solved: {} }, scope: 's0', R: null, sel: null, pick: null, views: {}, compat: null, refCache: new Map(), hist: {}, bottom: 'term', revealed: {}, geom: new Map(), search: '' };
 function saveStore() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify({ lib: S.libEdited ? S.lib : null, works: S.store.works, solved: S.store.solved, decl: S.decl })) } catch (e) { }
 }
@@ -2642,12 +2649,76 @@ function ppValue(t) {
   }
   return pp(t);
 }
+// Is a closed statement true? Bounded search: try to build a proof from the
+// type's own constructors (small witnesses only). 'T' | 'F' | '?' (unknown).
+function truthOf(P) {
+  let budget = 3000;
+  const go = (P, depth) => {
+    if (--budget < 0 || depth > 6) return '?';
+    let w; try { w = whnf(P) } catch (e) { return '?' }
+    if (w.t === 'pi') {
+      if (!w.body.lb) { // A → B
+        const a = go(w.dom, depth + 1); if (a === 'F') return 'T';
+        const b = go(w.body, depth + 1); if (b === 'T') return 'T';
+        return a === 'T' && b === 'F' ? 'F' : '?';
+      }
+      const vals = enumValues(w.dom, 4); if (!vals) return '?'; // ∀ x, … over small values
+      let all = 'T';
+      for (const v of vals) { const r = go(instantiate(w.body, v), depth + 1); if (r === 'F') return 'F'; if (r === '?') all = '?' }
+      return all;
+    }
+    const hd = getAppFn(w), ind = hd.t === 'const' ? ENV.get(hd.n) : null;
+    if (!ind || ind.kind !== 'ind') return '?';
+    const args = getAppArgs(w), params = args.slice(0, ind.nparams), idx = args.slice(ind.nparams);
+    let unknown = false;
+    for (const cn of ind.ctors) {
+      const c = ENV.get(cn); let ct = c.type;
+      for (const p of params) ct = instantiate((ct.t === 'pi' ? ct : whnf(ct)).body, p);
+      // depth-first over fields: data fields get small values, proof fields must be true
+      const fill = (ct, k) => {
+        if (k === c.nfields) {
+          const ra = getAppArgs(ct).slice(ind.nparams);
+          try { return ra.every((a, i) => isDefEq(a, idx[i])) ? 'T' : 'F' } catch (e) { return '?' }
+        }
+        const cw = ct.t === 'pi' ? ct : whnf(ct);
+        let isProp = false; try { isProp = ensureSort(inferType(cw.dom)) === 0 } catch (e) { return '?' }
+        if (isProp) { const r = go(cw.dom, depth + 1); if (r !== 'T') return r; return fill(instantiate(cw.body, Const('True')), k + 1) }
+        const vals = enumValues(cw.dom, 4); if (!vals) return '?';
+        let res = 'F';
+        for (const v of vals) { const r = fill(instantiate(cw.body, v), k + 1); if (r === 'T') return 'T'; if (r === '?') res = '?' }
+        return res;
+      };
+      const r = fill(ct, 0);
+      if (r === 'T') return 'T';
+      if (r === '?') unknown = true;
+    }
+    return unknown ? '?' : 'F';
+  };
+  DEFEQ_FUEL = 0;
+  return go(P, 0);
+}
+function runStatementTests(d, term, argTys) {
+  const pools = argTys.map(t => enumValues(t, 3));
+  if (pools.some(p => !p || !p.length)) return { untestable: 'some argument has no small values to try' };
+  let combos = [[]];
+  for (const p of pools) combos = combos.flatMap(cb => p.map(v => [...cb, v]));
+  combos = combos.slice(0, 30);
+  const rows = [];
+  for (const args of combos) {
+    const want = truthOf(mkApps(Const(d.name), args)), mine = truthOf(mkApps(term, args));
+    if (want === '?' || mine === '?') continue;
+    rows.push({ args, mine, want, truth: true, ok: mine === want });
+  }
+  return { rows, passed: rows.filter(r => r.ok).length, total: rows.length };
+}
 function runTests(d, term) {
   const xs = []; let ty = d.type;
   const argTys = [];
   while (true) { let w; try { w = ty.t === 'pi' ? ty : whnf(ty) } catch (e) { break } if (w.t !== 'pi') break; if (w.body.lb) return { untestable: 'an argument type depends on an earlier argument' }; argTys.push(w.dom); ty = w.body }
   let level = null; try { level = ensureSort(inferType(ty)) } catch (e) { }
-  if (level === 0 || level === null || sortOf(ty) !== null) return { untestable: 'it produces a statement or a type, which cannot be run' };
+  const statement = level === 1 && sortOf(ty) === 0;
+  if (!statement && (level === 0 || level === null || sortOf(ty) !== null)) return { untestable: 'it produces a type' };
+  if (statement) return runStatementTests(d, term, argTys);
   if (enumValues(ty, 1) === null) return { untestable: 'its result is not a data type built from constructors' };
   const pools = argTys.map(t => enumValues(t, 4));
   if (pools.some(p => !p || !p.length)) return { untestable: 'some argument type has no constructor-built values to try' };
@@ -2830,6 +2901,7 @@ function renderCrumbs() {
   const c = $('crumbs'); c.replaceChildren();
   const w = S.R && curWork(); if (!w) return;
   const chain = []; for (let s = S.scope; s; s = w.scopes[s]?.parent) chain.unshift(s);
+  if (S.back.length) { const b = S.back.at(-1); c.append(h('button', { class: 'backbtn', onclick: () => { S.back.pop(); openDecl(b.decl, b.mode); if (b.scope && curWork()?.scopes[b.scope]) enterScope(b.scope) } }, '← back to ' + dispName(b.decl))) }
   chain.forEach((sid, i) => { if (i) c.append(h('span', { class: 'sep' }, '›')); c.append(h('button', { onclick: () => enterScope(sid) }, shorten(scopeLabel(w, sid), 30))) });
 }
 function renderModes() {
@@ -3446,6 +3518,17 @@ function paletteClick(item) {
 }
 
 // ------------------------------ palette -------------------------------------
+function paletteSummary(d) {
+  try {
+    if (d.kind === 'def' && d.value && !d.generated) {
+      const { res } = telescope(d);
+      if (sortOf(res) === null) { const ex = definitionExamples(d, 2); if (ex && ex.length) return '\n\ne.g. ' + ex.map(e => `${dispName(d.name)}${e.args.length ? ' ' + e.args.map(argText).join(' ') : ''} = ${ppValue(e.v)}`).join(',  ') }
+      else { const u = unfoldingOf(d); if (u) return '\n\nmeans: ' + pp(u.rhs) }
+    }
+    if (d.kind === 'ctor') return `\n\nbuilds a ${dispName(d.ind)}`;
+  } catch (e) { }
+  return '';
+}
 function renderPalette() {
   const box = $('palette'); box.replaceChildren();
   const d = curDecl();
@@ -3469,7 +3552,7 @@ function renderPalette() {
     const g = h('div', { class: 'group' }, h('h3', {}, title));
     const ds = ENV.list.filter(x => f(x) && declAllowed(x, d) && match(dispName(x.name)));
     if (title === 'Theorems') ds.reverse();
-    for (const x of ds) g.append(item({ kind: 'const', ref: { c: x.name } }, dispName(x.name), pp(x.type), dtree(x.type, 2), '', false, dispName(x.name)));
+    for (const x of ds) g.append(item({ kind: 'const', ref: { c: x.name } }, dispName(x.name), pp(x.type) + paletteSummary(x), dtree(x.type, 2), '', false, dispName(x.name)));
     if (ds.length) box.append(g);
   }
 }
@@ -3505,7 +3588,7 @@ function renderInspector() {
       st.append(h('p', { class: T.passed === T.total ? 'ok' : '' }, T.passed === T.total ? `✓ All ${T.total} test cases match the library definition.` : `${T.passed} of ${T.total} test cases match the library definition.`));
       const tbl = h('div', { class: 'tests' });
       const rows = [...T.rows.filter(r => !r.ok), ...T.rows.filter(r => r.ok)].slice(0, 12);
-      for (const r of rows) tbl.append(h('div', { class: 'trow ' + (r.ok ? 'pass' : 'fail') }, h('span', { class: 'tmark' }, r.ok ? '✓' : '✗'), h('span', { class: 'targs' }, dispName(d.name) + ' ' + r.args.map(a => { const v = ppValue(a); return v.includes(' ') ? '(' + v + ')' : v }).join(' ')), h('span', { class: 'tval' }, r.err ? r.err : r.ok ? '= ' + ppValue(r.mine) : `gives ${ppValue(r.mine)}, expected ${ppValue(r.want)}`)));
+      for (const r of rows) tbl.append(h('div', { class: 'trow ' + (r.ok ? 'pass' : 'fail') }, h('span', { class: 'tmark' }, r.ok ? '✓' : '✗'), h('span', { class: 'targs' }, dispName(d.name) + ' ' + r.args.map(a => { const v = ppValue(a); return v.includes(' ') ? '(' + v + ')' : v }).join(' ')), h('span', { class: 'tval' }, r.err ? r.err : r.truth ? (r.ok ? (r.mine === 'T' ? 'true' : 'false') : `yours: ${r.mine === 'T' ? 'true' : 'false'}, expected ${r.want === 'T' ? 'true' : 'false'}`) : r.ok ? '= ' + ppValue(r.mine) : `gives ${ppValue(r.mine)}, expected ${ppValue(r.want)}`)));
       st.append(tbl);
     }
   } else if (R.complete) st.append(h('p', { class: 'ok' }, '✓ Complete. The kernel re-checked the whole term.'));
@@ -3576,11 +3659,106 @@ function socketCard(NR, slot) {
   c.append(list);
   return c;
 }
+// What a constant IS, for someone who has never seen Lean: examples for
+// calculations, the unfolding for statements, plain words for generated blocks.
+function telescope(d) {
+  const xs = []; let ty = d.type;
+  while (true) { let w; try { w = ty.t === 'pi' ? ty : null } catch (e) { w = null } if (!w) break; const x = newFVar(w.name && w.name !== '_' ? w.name : 'x' + xs.length, w.dom, null, w.bi); xs.push(x); ty = instantiate(w.body, x) }
+  return { xs, res: ty };
+}
+function definitionExamples(d, max = 5) {
+  const { xs, res } = telescope(d);
+  if (xs.some(x => local(x.id).bi === 'implicit')) return null;
+  if (enumValues(res, 1) === null) return null;
+  const pools = xs.map(x => enumValues(local(x.id).type, 3));
+  if (pools.some(p => !p || !p.length)) return null;
+  let combos = [[]];
+  for (const p of pools) combos = combos.flatMap(cb => p.map(v => [...cb, v]));
+  combos.sort((a, b) => a.reduce((s, v) => s + termKey(v).length, 0) - b.reduce((s, v) => s + termKey(v).length, 0));
+  const out = [];
+  for (const args of combos) {
+    if (out.length >= max) break;
+    try { const v = evalData(mkApps(Const(d.name), args)); out.push({ args, v }) } catch (e) { }
+  }
+  return out;
+}
+function unfoldingOf(d) {
+  const { xs } = telescope(d);
+  try { return { lhs: mkApps(Const(d.name), xs), rhs: betaAll(headBeta(mkApps(d.value, xs))) } } catch (e) { return null }
+}
+function statementExamples(d, max = 4) {
+  const { xs } = telescope(d);
+  if (!xs.length || xs.some(x => local(x.id).bi === 'implicit')) return [];
+  const pools = xs.map(x => enumValues(local(x.id).type, 3));
+  if (pools.some(p => !p || !p.length)) return [];
+  let combos = [[]];
+  for (const p of pools) combos = combos.flatMap(cb => p.map(v => [...cb, v]));
+  const T = [], F = [];
+  for (const args of combos.slice(0, 40)) { const t = truthOf(mkApps(Const(d.name), args)); if (t === 'T' && T.length < max) T.push({ args, t }); if (t === 'F' && F.length < max) F.push({ args, t }); if (T.length >= 2 && F.length >= 2) break }
+  return [...T.slice(0, 2), ...F.slice(0, 2)];
+}
+function argText(a) { const v = ppValue(a); return v.includes(' ') ? '(' + v + ')' : v }
+function definitionSection(d) {
+  const box = h('div', { class: 'defsec' });
+  const say = t => box.append(h('p', {}, t));
+  const line = (b, rest) => box.append(h('div', { class: 'goalline' }, h('b', {}, b), rest));
+  const ind = d.kind === 'ind' ? d : (d.kind === 'ctor' || d.kind === 'rec') ? ENV.get(d.ind) : null;
+  if (d.kind === 'ind' || d.kind === 'ctor') {
+    say(`Ways to build a ${dispName(ind.name)}:`);
+    for (const c of ind.ctors) line(dispName(c) + ' : ', pp(ENV.get(c).type));
+  } else if (d.kind === 'rec') {
+    say('Rules:');
+    for (let k = 0; k < ind.ctors.length; k++) {
+      try {
+        const c = ENV.get(ind.ctors[k]);
+        const ps = []; let t = d.type;
+        const take = () => { const w = t; const x = newFVar(w.name && w.name !== '_' ? w.name : 'x', w.dom, null, w.bi); t = instantiate(w.body, x); return x };
+        for (let i = 0; i < d.nparams + 1 + d.nminors; i++) ps.push(take());
+        let ct = c.type; const params = ps.slice(0, d.nparams);
+        for (const p of params) ct = instantiate(ct.body, p);
+        const fs = []; while (ct.t === 'pi') { const x = newFVar(ct.name && ct.name !== '_' ? ct.name : 'n', ct.dom); fs.push(x); ct = instantiate(ct.body, x) }
+        const lhs = mkApps(Const(d.name), [...ps, mkApps(Const(c.name), [...params, ...fs])]);
+        const rhs = betaAll(headBeta(mkApps(d.rules[k], [...ps, ...fs])));
+        line('', pp(lhs) + '  ⇝  ' + pp(rhs));
+      } catch (e) { }
+    }
+  } else if (d.part) say(`Part ${d.part.k + 1} of a ${dispName(d.part.ind)}.`);
+  else if (d.openOf) say(`Open a ${dispName(d.openOf)}: one case per way it's built.`);
+  else if (d.generated && /\.casesOn$/.test(d.name)) say('One case per way it\'s built.');
+  else if (d.kind === 'thm' || d.kind === 'axiom') {
+    say(d.kind === 'axiom' && !d.unproved ? 'Assumed:' : 'Fact:');
+    line('', pp(d.type));
+  } else if (d.kind === 'def' && d.value) {
+    const { res } = telescope(d);
+    const isStatement = sortOf(res) !== null;
+    if (!isStatement) {
+      const ex = definitionExamples(d);
+      if (ex && ex.length) { say('Examples:'); for (const e of ex) line('', `${dispName(d.name)}${e.args.length ? ' ' + e.args.map(argText).join(' ') : ''} = ${ppValue(e.v)}`) }
+      else { const u = unfoldingOf(d); if (u) { say('Defined as:'); line('', pp(u.lhs) + ' = ' + pp(u.rhs)) } }
+    } else {
+      const u = unfoldingOf(d);
+      const ex = statementExamples(d);
+      if (ex.length) { say('Examples:'); for (const e of ex) box.append(h('div', { class: 'goalline ' + (e.t === 'T' ? 'tex-t' : 'tex-f') }, `${dispName(d.name)} ${e.args.map(argText).join(' ')}`, h('b', { style: 'float:right' }, e.t === 'T' ? 'true' : 'false'))) }
+      if (u) {
+        say('Means:');
+        box.append(h('div', { class: 'typebox' }, bigGlyph(dtree(u.rhs), 290, 70)));
+        line('', pp(u.lhs) + '  means  ' + pp(u.rhs));
+      }
+    }
+  }
+  if (d.src && d.src.text) {
+    const hide = d.kind === 'thm' && d.value && !S.store.solved[d.name] && !S.revealed[d.name];
+    const det = h('details', {}, h('summary', {}, 'Show source'), h('pre', { class: 'srcpre' }, hide ? d.src.text.split(':=')[0].trim() + ' := …' : (ind && d.kind !== 'ind' ? ind.src.text : d.src.text)));
+    box.append(det);
+  }
+  if (d.value && d.kind === 'def' && !d.generated || (d.kind === 'thm' && d.value && S.store.solved[d.name])) box.append(h('div', { class: 'row' }, h('button', { onclick: () => { S.back.push({ decl: S.decl, mode: modeOf(), scope: S.scope }); openDecl(d.name, 'reference') } }, 'Open as blocks ↗')));
+  return box;
+}
 function nodeCard(NR) {
   const n = NR.node;
   const c = h('div', { class: 'card' }, h('h2', {}, nodeTitle(n), h('span', { class: 'sub' }, nodeSub(n, NR))));
   if (NR.typeF) c.append(h('div', { class: 'typebox' }, bigGlyph(dtree(NR.typeF), 290, 90)), h('div', { class: 'goalline' }, h('b', {}, 'output : '), pp(NR.typeF)));
-  if (n.kind === 'head' && n.head.c) { const d = ENV.get(n.head.c); if (d) c.append(h('p', { class: 'mono', style: 'font-size:11px' }, dispName(d.name) + ' : ' + pp(d.type))) }
+  if (n.kind === 'head' && n.head.c) { const d = ENV.get(n.head.c); if (d) { c.append(h('p', { class: 'mono', style: 'font-size:11px' }, dispName(d.name) + ' : ' + pp(d.type))); try { c.append(definitionSection(d)) } catch (e) { } } }
   if (NR.term && n.kind === 'head' && n.arity) c.append(h('p', { class: 'mono', style: 'font-size:11px' }, 'term: ' + shorten(pp(NR.term), 300)));
   if (NR.error) c.append(h('div', { class: 'err' }, NR.error));
   const row = h('div', { class: 'row' });

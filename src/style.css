@@ -180,3 +180,10 @@ svg path{fill-rule:evenodd}
 .confetti{position:absolute;inset:0;pointer-events:none}
 .confetti i{position:absolute;top:-14px;width:9px;height:13px;opacity:.9;animation:fall linear forwards}
 @keyframes fall{to{transform:translateY(110vh) rotate(720deg);opacity:.2}}
+.defsec{margin-top:8px;border-top:1px dashed #dde3ec;padding-top:6px}
+.defsec .goalline{margin:3px 0;font-size:11.5px}
+.defsec details{margin-top:6px;font-size:12px;color:var(--muted)}
+.defsec summary{cursor:pointer}
+.srcpre{background:#f4f6fa;border-radius:6px;padding:8px;font:11px/1.5 ui-monospace,monospace;white-space:pre-wrap;color:var(--ink);margin:6px 0 0}
+.backbtn{background:#fff5df!important;border-color:#e2c27f!important;color:#7a5410}
+.tex-t b{color:var(--good)}.tex-f b{color:var(--bad)}
