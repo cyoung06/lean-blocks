@@ -223,7 +223,7 @@ function partsOf(NR) {
   const h = getAppFn(w); if (h.t !== 'const') return [];
   const d = ENV.get(h.n); if (!d || !d.parts || !d.parts.length) return [];
   const args = getAppArgs(w);
-  return d.parts.filter(p => declAllowed(ENV.get(p.name), curDecl())).map(p => {
+  return d.parts.filter(p => declAllowed(ENV.get(p.name), curDecl()) && !hiddenByWorld(ENV.get(p.name))).map(p => {
     let ty = null; try { ty = betaAll(instMV(inferType(mkApps(Const(p.name), [...args, NR.term])))) } catch (e) { }
     return { ...p, ty };
   }).filter(p => p.ty);
@@ -235,7 +235,7 @@ function openableOf(NR) {
   let w; try { w = whnf(instMV(NR.typeF)) } catch (e) { return null }
   const h = getAppFn(w); if (h.t !== 'const') return null;
   const d = ENV.get(h.n);
-  if (!d || d.kind !== 'ind' || d.level !== 0 || !d.open || !declAllowed(ENV.get(d.open), curDecl())) return null;
+  if (!d || d.kind !== 'ind' || d.level !== 0 || !d.open || !declAllowed(ENV.get(d.open), curDecl()) || hiddenByWorld(ENV.get(d.open))) return null;
   if (d.ctors.length === 1 && (d.parts || []).length) return null; // takes parts instead (e.g. And)
   if (d.ctors.length === 1 && !ENV.get(d.ctors[0]).nfields) return null; // nothing inside (True)
   return d;
@@ -353,7 +353,7 @@ function isWorkspaceDecl(d) { return d && (d.kind === 'thm' || d.kind === 'def' 
 
 // ------------------------------ library ------------------------------------
 function applyLibrary() {
-  const r = loadLibrary([{ name: 'prelude.lean', text: S.lib[0] }, { name: 'puzzle.lean', text: S.lib[1] }]);
+  const r = loadLibrary([{ name: 'game.lean', text: S.lib[0] }, { name: 'primes.lean', text: S.lib[1] }]);
   S.loadErrors = r.errors;
   seedAtoms(); S.refCache = new Map(); CANON.clear();
   renderLevels();
@@ -508,9 +508,24 @@ function runTests(d, term) {
   }
   return { rows, passed: rows.filter(r => r.ok).length, total: rows.length };
 }
+// ---------------- worlds & levels ----------------
+function levelList() { return ENV.list.filter(d => d.isLevel) }
+function levelPos(d) { const ls = levelList().filter(x => x.world === d.world); return { k: ls.indexOf(d) + 1, n: ls.length } }
+function unlocked(flag) {
+  const d = curDecl(); const wi = d && d.world ? d.world.index : (ENV.worlds || []).length;
+  return (ENV.worlds || []).some(w => w.index <= wi && w.flags.includes(flag)) || !(ENV.worlds || []).length;
+}
+// blocks a world has not introduced yet stay out of the palette and suggestions
+function hiddenByWorld(d) {
+  if (!d) return false;
+  if ((d.kind === 'rec' || (d.generated && /\.casesOn$/.test(d.name))) && !unlocked('rec')) return true;
+  if (d.part && !unlocked('parts')) return true;
+  if (d.openOf && !unlocked('open')) return true;
+  return false;
+}
 function defaultDecl() {
-  const ws = ENV.list.filter(d => isWorkspaceDecl(d) && d.src?.file === 'puzzle.lean');
-  return (ws.find(d => /infinitelyManyPrimes$/.test(d.name)) || ws.at(-1) || ENV.list.find(isWorkspaceDecl) || ENV.list[0])?.name;
+  const ls = levelList();
+  return (ls.find(d => !S.store.solved[d.name]) || ls.at(-1) || ENV.list.find(isWorkspaceDecl) || ENV.list[0])?.name;
 }
 
 // ------------------------------ open / refresh ------------------------------
@@ -518,7 +533,7 @@ function openDecl(name, mode) {
   const d = ENV.get(name); if (!d) return;
   S.decl = name; S.scope = 's0'; S.sel = null; if (S.pick) cancelPick(); S.compat = null;
   if (isWorkspaceDecl(d)) {
-    if (!S.store.works[name]) S.store.works[name] = { mode: d.value && d.kind === 'thm' ? 'puzzle' : 'build' };
+    if (!S.store.works[name]) S.store.works[name] = { mode: d.value && d.world && d.world.flags.includes('puzzle') ? 'puzzle' : 'build' };
     if (mode) S.store.works[name].mode = mode;
     if (modeOf() === 'reference' && !d.value) S.store.works[name].mode = 'build';
     if (modeOf() === 'puzzle' && !d.value) S.store.works[name].mode = 'build';
@@ -595,7 +610,7 @@ function applyHints() {
   }
 }
 // ---------------- Solved! ----------------
-function puzzleDecls() { return ENV.list.filter(x => isWorkspaceDecl(x) && x.src?.file === 'puzzle.lean') }
+function puzzleDecls() { return levelList() }
 function nextUnsolved(after) {
   const ds = puzzleDecls(), i = ds.findIndex(x => x.name === after);
   return [...ds.slice(i + 1), ...ds.slice(0, Math.max(0, i))].find(x => !S.store.solved[x.name]);
@@ -623,7 +638,23 @@ function renderProgress() {
   const ds = puzzleDecls(), done = ds.filter(x => S.store.solved[x.name]).length;
   el_.textContent = `★ ${done}/${ds.length} solved`;
 }
-function renderAll() { renderProgress(); renderHeader(); renderCrumbs(); renderModes(); renderCanvas(); renderInspector(); renderBottom(); renderPalette(); renderLevelsSel() }
+function richText(t) { return t.split('`').map((p, i) => i % 2 ? h('code', { class: 'ic' }, p) : p) }
+function renderLevelBar() {
+  const bar = $('levelbar'); if (!bar) return;
+  const d = curDecl();
+  if (!d || !d.world || !(d.isLevel || d.doc)) { bar.hidden = true; return }
+  bar.hidden = false; bar.replaceChildren();
+  const pos = d.isLevel ? levelPos(d) : null;
+  bar.append(h('div', { class: 'lb-head' }, h('span', { class: 'lb-world' }, d.world.name), pos ? h('span', { class: 'lb-num' }, `Level ${pos.k}/${pos.n}`) : null, h('span', { class: 'lb-title' }, dispName(d.name))));
+  if (d.doc && d.doc.intro) bar.append(h('div', { class: 'lb-intro' }, ...richText(d.doc.intro)));
+  if (d.doc && d.doc.hint) {
+    const hb = h('button', { class: 'lb-hintbtn' }, 'Hint');
+    const ht = h('div', { class: 'lb-hint', hidden: '' }, ...richText(d.doc.hint));
+    hb.onclick = () => { ht.hidden = !ht.hidden };
+    bar.append(hb, ht);
+  }
+}
+function renderAll() { renderProgress(); renderLevelBar(); renderHeader(); renderCrumbs(); renderModes(); renderCanvas(); renderInspector(); renderBottom(); renderPalette(); renderLevelsSel() }
 
 // ------------------------------ header / levels -----------------------------
 function renderHeader() {
@@ -647,16 +678,14 @@ function renderHeader() {
 }
 function renderLevels() {
   const box = $('levels'); box.replaceChildren();
-  for (const file of ['puzzle.lean', 'prelude.lean']) {
-    const ds = ENV.list.filter(d => d.src?.file === file && !d.generated && d.kind !== 'ctor');
-    if (!ds.length) continue;
-    const g = h('div', { class: 'group' }, h('h3', {}, file === 'puzzle.lean' ? 'Puzzle' : 'Prelude', h('span', {}, file === 'puzzle.lean' ? `${ds.filter(d => S.store.solved[d.name]).length}/${ds.filter(isWorkspaceDecl).length} built` : '')));
-    for (const d of ds) {
-      const ws = isWorkspaceDecl(d), done = S.store.solved[d.name];
-      const st = ws ? (done ? '✓' : d.kind === 'thm' ? '○' : '·') : d.kind === 'ind' ? '◆' : '★';
-      g.append(h('div', { class: 'level', 'data-decl': d.name, onclick: () => openDecl(d.name), title: pp(d.type) },
-        h('span', { class: 'st' + (done ? ' done' : '') }, st), shorten(dispName(d.name), 26), h('span', { class: 'k' }, { thm: d.unproved ? 'open' : 'theorem', def: 'def', ind: 'type', axiom: d.unproved ? 'open' : 'axiom' }[d.kind] || '')));
-    }
+  for (const w of ENV.worlds || []) {
+    const ls = levelList().filter(d => d.world === w); if (!ls.length) continue;
+    const done = ls.filter(d => S.store.solved[d.name]).length;
+    const g = h('div', { class: 'group world' }, h('h3', {}, w.name, h('span', {}, `${done}/${ls.length}`)));
+    if (w.doc && w.doc.intro) g.append(h('p', { class: 'wdoc' }, ...richText(w.doc.intro)));
+    const chips = h('div', { class: 'chips' });
+    ls.forEach((d, i) => chips.append(h('button', { class: 'chip level' + (S.store.solved[d.name] ? ' done' : ''), 'data-decl': d.name, title: dispName(d.name) + ' : ' + pp(d.type), onclick: () => openDecl(d.name) }, S.store.solved[d.name] ? '✓' : String(i + 1))));
+    g.append(chips);
     box.append(g);
   }
   if (S.loadErrors.length) box.prepend(h('div', { class: 'card' }, h('div', { class: 'err' }, S.loadErrors.length + ' library error(s) — open “Library source” to fix.')));
@@ -1316,13 +1345,14 @@ function renderPalette() {
     if (g.children.length > 1) box.append(g);
   }
   const bg = h('div', { class: 'group' }, h('h3', {}, 'Builders'));
+  const showTypes = unlocked('types');
   [[{ kind: 'lam' }, 'function  fun x ↦ …', 'a function = a proof of A → B (opens a scope)', ['λ', '?', '?']], [{ kind: 'pi' }, 'type  (x : A) → B', 'builds a type (whose type is Prop/Type)', ['Π', '?', '?']], [{ kind: 'arrow' }, 'type  A → B', 'builds a type (whose type is Prop/Type)', ['Π', '?', '?']], [{ kind: 'sort', ref: { s: 0 } }, 'Prop', 'the type of propositions', 'Prop'], [{ kind: 'sort', ref: { s: 1 } }, 'Type', 'the type of data types', 'Type']]
-    .forEach(([it, l, ty, dt]) => { if (match(l)) bg.append(item(it, l, ty, it.kind === 'sort' ? 'Type' : dt)) });
+    .forEach(([it, l, ty, dt]) => { if (match(l) && (it.kind === 'lam' || showTypes)) bg.append(item(it, l, ty, it.kind === 'sort' ? 'Type' : dt)) });
   if (bg.children.length > 1) box.append(bg);
   const groups = [['Types', x => x.kind === 'ind'], ['Constructors', x => x.kind === 'ctor'], ['Definitions', x => x.kind === 'def' && !x.generated], ['Theorems', x => x.kind === 'thm' || x.kind === 'axiom'], ['Eliminators', x => x.kind === 'rec' || x.generated]];
   for (const [title, f] of groups) {
     const g = h('div', { class: 'group' }, h('h3', {}, title));
-    const ds = ENV.list.filter(x => f(x) && declAllowed(x, d) && match(dispName(x.name)));
+    const ds = ENV.list.filter(x => f(x) && declAllowed(x, d) && !hiddenByWorld(x) && match(dispName(x.name)));
     if (title === 'Theorems') ds.reverse();
     for (const x of ds) g.append(item({ kind: 'const', ref: { c: x.name } }, dispName(x.name), pp(x.type) + paletteSummary(x), dtree(x.type, 2), '', false, dispName(x.name)));
     if (ds.length) box.append(g);
@@ -1396,6 +1426,8 @@ function verifiedSuggestions(destId, slot) {
   const work = curWork(), base = baseErrs(), out = [];
   const t0 = performance.now();
   for (const s of suggestFor(S.R, S.scope, destId, slot, 60)) {
+    if (s.ref && s.ref.c && hiddenByWorld(ENV.get(s.ref.c))) continue;
+    if (s.builder && s.kind !== 'sort' && s.kind !== 'lam' && !unlocked('types')) continue;
     if (s.builder && s.kind !== 'sort') { out.push(s); continue }
     if (performance.now() - t0 > 900) break;
     const n = { id: 'trial', kind: 'head', head: s.ref, arity: s.arity || 0, inputs: Array(s.arity || 0).fill(null), x: 0, y: 0 };

@@ -1,7 +1,7 @@
 // Bundles src/ into a single self-contained shapeblocks.html
 import fs from 'node:fs';
 const r = f => fs.readFileSync(new URL('src/' + f, import.meta.url), 'utf8');
-const libs = [r('lib/prelude.lean'), r('lib/primes.lean')];
+const libs = [r('lib/game.lean'), r('lib/primes.lean')];
 const js = [
   `const DEFAULT_LIB = ${JSON.stringify(libs).replace(/<\//g, '<\\/')};`,
   r('tt.js'), r('parser.js'), r('elab.js'), r('graph.js'), r('ui.js'),

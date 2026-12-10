@@ -9,7 +9,7 @@ class ElabError extends Error { constructor(msg, at) { super(msg); this.line = a
 
 // Name resolution state for one library load.
 class Scope {
-  constructor() { this.ns = []; this.opens = []; this.allNs = new Set() }
+  constructor() { this.ns = []; this.opens = []; this.allNs = new Set(); this.world = null; this.worlds = [] }
   prefix() { return this.ns.join('.') }
 }
 function resolveGlobal(name, sc) {
@@ -197,7 +197,7 @@ function elabBinders(bs, cx) {
 // Load a whole library text into a fresh environment.
 // Returns { env, decls:[...], errors:[...] }.
 function loadLibrary(sources) {
-  const env = new Env(); setEnv(env); resetState();
+  const env = new Env(); setEnv(env); resetState(); env.worlds = [];
   const sc = new Scope();
   const errors = [];
   const ops = [];
@@ -215,7 +215,26 @@ function loadLibrary(sources) {
   return { env, errors, scope: sc };
 }
 function qualify(sc, n) { const p = sc.prefix(); return p ? p + '.' + n : n }
+function parseDoc(doc) {
+  if (!doc) return null;
+  const lines = doc.split('\n').map(l => l.trim());
+  const hint = lines.filter(l => /^hint:/i.test(l)).map(l => l.replace(/^hint:\s*/i, '')).join(' ');
+  const intro = lines.filter(l => !/^hint:/i.test(l)).join(' ').replace(/\s+/g, ' ').trim();
+  return { intro, hint };
+}
 function elabCommand(c, sc, file) {
+  if (c.k === 'world') { sc.world = { name: c.name, flags: c.flags, index: sc.worlds.length, doc: parseDoc(c.doc) }; sc.worlds.push(sc.world); ENV.worlds = sc.worlds; return }
+  const before = ENV.list.length;
+  try { return elabCommand_(c, sc, file) }
+  finally {
+    for (let i = before; i < ENV.list.length; i++) {
+      const d = ENV.list[i]; d.world = sc.world;
+      if (i === before || (d.kind !== 'ctor' && !d.generated)) d.doc = d.doc || parseDoc(c.doc);
+      if ((d.kind === 'thm' || d.kind === 'def') && !d.generated && sc.world && (c.doc || (sc.world.flags.includes('all') && d.kind === 'thm'))) d.isLevel = true;
+    }
+  }
+}
+function elabCommand_(c, sc, file) {
   const cx0 = { ids: [], names: [], sc };
   const src = { file, line: c.line, text: c.text };
   DEFEQ_FUEL = 0;

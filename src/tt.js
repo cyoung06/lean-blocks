@@ -104,6 +104,16 @@ function betaAll(t) {
     default: return t;
   }
 }
+function usesVar0(t, d = 0) {
+  if (t.lb <= d) return false;
+  switch (t.t) {
+    case 'bvar': return t.i === d;
+    case 'app': return usesVar0(t.f, d) || usesVar0(t.a, d);
+    case 'pi': case 'lam': return usesVar0(t.dom, d) || usesVar0(t.body, d + 1);
+    case 'let': return usesVar0(t.type, d) || usesVar0(t.val, d) || usesVar0(t.body, d + 1);
+  }
+  return false;
+}
 function headBeta(t) {
   let fn = getAppFn(t);
   if (fn.t !== 'lam') return t;
@@ -763,7 +773,7 @@ function ppx(t, names, prec) {
       return paren([ppx(fn, names, 1024), ...ex.map(a => ppx(a, names, 1025))].join(' '), 1024);
     }
     case 'pi': {
-      if (t.body.lb === 0 && t.bi !== 'implicit') return paren(ppx(t.dom, names, 26) + ' → ' + ppx(t.body, [...names, '_'], 25), 25);
+      if (!usesVar0(t.body) && t.bi !== 'implicit') return paren(ppx(t.dom, names, 26) + ' → ' + ppx(t.body, [...names, '_'], 25), 25);
       const n = freshName(t.name, names);
       const b = t.bi === 'implicit' ? ['{', '}'] : ['(', ')'];
       return paren(`${b[0]}${n} : ${ppx(t.dom, names, 0)}${b[1]} → ${ppx(t.body, [...names, n], 25)}`, 25);

@@ -2,6 +2,9 @@
 
 namespace Shape
 
+/-- Numbers built from `zero` and `succ`. `Nat.rec` builds functions out of a number, and proofs about it: the same block. -/
+world "Recursion = induction" unlock rec types
+
 inductive Nat : Type where
   | zero : Nat
   | succ : Nat → Nat
@@ -11,6 +14,8 @@ open Nat (zero succ)
 def one : Nat := succ zero
 def two : Nat := succ one
 
+/-- Build addition with `Nat.rec`: start from `a`, add one `succ` per step of `b`.
+hint: motive `fun _ => Nat`, zero case `a`, succ case `fun _ r => succ r`, then `b`. -/
 def add (a b : Nat) : Nat :=
   Nat.rec (motive := fun _ => Nat) a (fun _ r => succ r) b
 
@@ -44,6 +49,8 @@ theorem transport {a b : Nat} (P : Nat → Prop) (e : a = b) (h : P a) : P b :=
   Eq.mp (congrArg P e) h
 
 -- Addition.
+/-- The same `Nat.rec`, now building a proof: this is induction.
+hint: motive `fun n => add zero n = n`; zero case `rfl`; succ case `congrArg succ ih`. -/
 theorem zeroAdd (a : Nat) : add zero a = a :=
   Nat.rec (motive := fun n => add zero n = n) rfl
     (fun _ ih => congrArg succ ih) a
@@ -71,6 +78,7 @@ theorem addCancelLeft (a b c : Nat) : add a b = add a c → b = c :=
 theorem zeroMul (a : Nat) : mul zero a = zero :=
   Nat.rec (motive := fun n => mul zero n = zero) rfl (fun _ ih => ih) a
 
+/-- `mul a one` computes to `add zero a`. Use an earlier level. -/
 theorem mulOne (a : Nat) : mul a one = a := zeroAdd a
 
 theorem mulAdd (a b c : Nat) : mul a (add b c) = add (mul a b) (mul a c) :=
@@ -97,6 +105,9 @@ theorem mulComm (a b : Nat) : mul a b = mul b a :=
     (Eq.symm (zeroMul a))
     (fun k ih => Eq.trans (congrArg (fun x => add x a) ih)
       (Eq.symm (succMul k a))) b
+
+/-- Everything at once: Euclid's proof that there are infinitely many primes. -/
+world "Infinitely many primes" puzzle all
 
 -- Order is defined using addition witnesses, not Lean's order.
 theorem leRefl (a : Nat) : Le a a := Exists.intro zero rfl

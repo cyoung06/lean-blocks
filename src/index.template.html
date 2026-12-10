@@ -20,7 +20,7 @@
 </header>
 <div class="app">
   <aside>
-    <div class="tabs"><button id="tabBlocks" class="on">Blocks</button><button id="tabLevels">Declarations</button></div>
+    <div class="tabs"><button id="tabBlocks" class="on">Blocks</button><button id="tabLevels">Levels</button></div>
     <div class="pane" id="paneBlocks">
       <input class="search" id="search" placeholder="Search blocks…" autocomplete="off">
       <div id="palette"></div>
@@ -38,6 +38,7 @@
       <button id="fit" title="Fit to view (F)">Fit</button>
     </div>
     <div class="stagewrap">
+      <div class="levelbar" id="levelbar" hidden></div>
       <div id="stage"><svg id="svg"><defs><pattern id="bpgrid" width="6" height="6" patternUnits="userSpaceOnUse"><rect width="6" height="6" fill="#eef5fd"/><path d="M6 0H0V6" fill="none" stroke="#bfd6ef" stroke-width=".6"/></pattern></defs><g id="world"><g id="wires"></g><g id="nodes"></g><g id="wiresTop"></g><g id="overlay"></g></g></svg></div>
       <div class="hint" id="hint">Drag blocks from the left · drag an output into a socket · double-click fun blocks to open them · scroll to pan, ⌘/Ctrl-scroll to zoom</div>
       <div class="toast" id="toast"></div>
@@ -53,7 +54,7 @@
 </div>
 <div class="modal" id="libModal" hidden>
   <div class="box">
-    <div class="head"><h2>Library</h2><div class="seg" id="libTabs"><button data-f="0" class="on">prelude.lean</button><button data-f="1">puzzle.lean</button></div><div style="flex:1"></div><button id="libDefault">Restore default</button><button id="libCancel">Close</button><button class="primary" id="libApply">Load library</button></div>
+    <div class="head"><h2>Library</h2><div class="seg" id="libTabs"><button data-f="0" class="on">game.lean</button><button data-f="1">primes.lean</button></div><div style="flex:1"></div><button id="libDefault">Restore default</button><button id="libCancel">Close</button><button class="primary" id="libApply">Load library</button></div>
     <textarea id="libText" spellcheck="false"></textarea>
     <div class="errs" id="libErrs"></div>
   </div>

@@ -524,10 +524,10 @@ function buildScope(work, sc, term, keyOf, letMap) {
     const key = termKey(t);
     if (memo.has(key)) return memo.get(key);
     let id;
-    if (t.t === 'lam' || (t.t === 'pi' && !(t.body.lb === 0 && t.bi !== 'implicit'))) {
+    if (t.t === 'lam' || (t.t === 'pi' && !(!usesVar0(t.body) && t.bi !== 'implicit'))) {
       const kind = t.t; const names = [], xs = [], doms = [];
       let b = t;
-      while (b.t === kind && (kind === 'lam' || !(b.body.lb === 0 && b.bi !== 'implicit')) && (kind === 'lam' || xs.length === 0 || b.dom.lb === 0 || true)) {
+      while (b.t === kind && (kind === 'lam' || !(!usesVar0(b.body) && b.bi !== 'implicit'))) {
         if (kind === 'pi' && xs.length && collectFVars(b.dom).size && [...collectFVars(b.dom)].some(i => xs.some(x => x.id === i))) break;
         const x = newFVar(b.name, b.dom); names.push(niceName(b.name)); xs.push(x); doms.push(b.dom); b = instantiate(b.body, x);
       }
@@ -539,7 +539,7 @@ function buildScope(work, sc, term, keyOf, letMap) {
       xs.forEach((x, j) => keyOf.set(x.id, `${inner.id}.${j}`));
       buildScope(work, inner, b, keyOf, letMap);
     } else if (t.t === 'pi') {
-      id = add({ kind: 'arrow', inputs: [nodeOf(t.dom), nodeOf(t.body)] });
+      id = add({ kind: 'arrow', inputs: [nodeOf(t.dom), nodeOf(instantiate(t.body, Sort(0)))] });
     } else if (t.t === 'sort') {
       id = add({ kind: 'head', head: { s: t.l }, arity: 0, inputs: [] });
     } else {

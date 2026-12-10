@@ -195,6 +195,25 @@ svg path{fill-rule:evenodd}
 .backbtn{background:#fff5df!important;border-color:#e2c27f!important;color:#7a5410}
 .tex-t b{color:var(--good)}.tex-f b{color:var(--bad)}
 
+.group.world{padding:0 10px}
+.group.world h3{margin-left:2px}
+.wdoc{font-size:11px;color:var(--muted);margin:2px 2px 6px}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin:2px 0 6px}
+.chip{width:30px;height:30px;padding:0;border-radius:50%;font:600 12px system-ui;display:flex;align-items:center;justify-content:center}
+.chip.done{background:#e1f2ec;border-color:#9fcbbb;color:var(--good)}
+.chip.on{outline:2.5px solid var(--accent);outline-offset:1px}
+.levelbar{position:absolute;left:12px;top:12px;z-index:5;max-width:min(560px,70%);background:rgba(255,255,255,.95);border:1px solid var(--line);border-radius:12px;padding:10px 14px;box-shadow:0 4px 14px rgba(30,45,70,.08)}
+.levelbar[hidden]{display:none}
+.lb-head{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.lb-world{font:700 11px system-ui;text-transform:uppercase;letter-spacing:.8px;color:#7a6aa8}
+.lb-num{font:600 11px system-ui;color:var(--muted)}
+.lb-title{font:700 14px ui-monospace,monospace;color:#2f4f78}
+.lb-intro{margin-top:4px;font-size:13px;line-height:1.45}
+.lb-hintbtn{margin-top:6px;font-size:11px;padding:2px 9px}
+.lb-hint{margin-top:5px;font-size:12px;color:#7a5410;background:#fff5df;border-radius:6px;padding:5px 8px}
+.lb-hint[hidden]{display:none}
+.ic{font:600 .92em ui-monospace,monospace;background:#eef2f8;border-radius:4px;padding:0 4px;color:#2f4f78}
+
 </style>
 </head>
 <body>
@@ -209,7 +228,7 @@ svg path{fill-rule:evenodd}
 </header>
 <div class="app">
   <aside>
-    <div class="tabs"><button id="tabBlocks" class="on">Blocks</button><button id="tabLevels">Declarations</button></div>
+    <div class="tabs"><button id="tabBlocks" class="on">Blocks</button><button id="tabLevels">Levels</button></div>
     <div class="pane" id="paneBlocks">
       <input class="search" id="search" placeholder="Search blocks…" autocomplete="off">
       <div id="palette"></div>
@@ -227,6 +246,7 @@ svg path{fill-rule:evenodd}
       <button id="fit" title="Fit to view (F)">Fit</button>
     </div>
     <div class="stagewrap">
+      <div class="levelbar" id="levelbar" hidden></div>
       <div id="stage"><svg id="svg"><defs><pattern id="bpgrid" width="6" height="6" patternUnits="userSpaceOnUse"><rect width="6" height="6" fill="#eef5fd"/><path d="M6 0H0V6" fill="none" stroke="#bfd6ef" stroke-width=".6"/></pattern></defs><g id="world"><g id="wires"></g><g id="nodes"></g><g id="wiresTop"></g><g id="overlay"></g></g></svg></div>
       <div class="hint" id="hint">Drag blocks from the left · drag an output into a socket · double-click fun blocks to open them · scroll to pan, ⌘/Ctrl-scroll to zoom</div>
       <div class="toast" id="toast"></div>
@@ -242,13 +262,13 @@ svg path{fill-rule:evenodd}
 </div>
 <div class="modal" id="libModal" hidden>
   <div class="box">
-    <div class="head"><h2>Library</h2><div class="seg" id="libTabs"><button data-f="0" class="on">prelude.lean</button><button data-f="1">puzzle.lean</button></div><div style="flex:1"></div><button id="libDefault">Restore default</button><button id="libCancel">Close</button><button class="primary" id="libApply">Load library</button></div>
+    <div class="head"><h2>Library</h2><div class="seg" id="libTabs"><button data-f="0" class="on">game.lean</button><button data-f="1">primes.lean</button></div><div style="flex:1"></div><button id="libDefault">Restore default</button><button id="libCancel">Close</button><button class="primary" id="libApply">Load library</button></div>
     <textarea id="libText" spellcheck="false"></textarea>
     <div class="errs" id="libErrs"></div>
   </div>
 </div>
 <script>
-const DEFAULT_LIB = ["-- Prelude: logic, built from nothing but inductive types and functions.\n-- Nothing here is known to the system in advance; edit it freely.\n\ninductive True : Prop where\n  | intro : True\n\ninductive False : Prop where\n\ninductive Eq {α : Sort*} (a : α) : α → Prop where\n  | refl : Eq a a\n\ninfix:50 \" = \" => Eq\n\ntheorem rfl {α : Sort*} {a : α} : a = a := Eq.refl\n\ninductive And (a b : Prop) : Prop where\n  | intro : a → b → And a b\n\ninductive Or (a b : Prop) : Prop where\n  | inl : a → Or a b\n  | inr : b → Or a b\n\ninductive Exists {α : Sort*} (p : α → Prop) : Prop where\n  | intro : (w : α) → p w → Exists p\n\ndef Not (a : Prop) : Prop := a → False\n\naxiom Classical.em (p : Prop) : Or p (Not p)\n\ntheorem False.elim {C : Sort*} (h : False) : C :=\n  False.rec (fun _ => C) h\n\ntheorem Eq.symm {α : Sort*} {a b : α} (h : a = b) : b = a :=\n  Eq.rec (motive := fun x _ => x = a) rfl h\n\ntheorem Eq.trans {α : Sort*} {a b c : α} (h₁ : a = b) (h₂ : b = c) : a = c :=\n  Eq.rec (motive := fun x _ => a = x) h₁ h₂\n\ntheorem congrArg {α β : Sort*} {a b : α} (f : α → β) (h : a = b) : f a = f b :=\n  Eq.rec (motive := fun x _ => f a = f x) rfl h\n\ntheorem Eq.mp {α β : Type 1} (h : α = β) (a : α) : β :=\n  Eq.rec (motive := fun x _ => x) a h\n\ntheorem And.left {a b : Prop} (h : And a b) : a :=\n  And.rec (fun _ => a) (fun x _ => x) h\n\ntheorem And.right {a b : Prop} (h : And a b) : b :=\n  And.rec (fun _ => b) (fun _ y => y) h\n\ntheorem Or.elim {a b c : Prop} (h : Or a b) (left : a → c) (right : b → c) : c :=\n  Or.rec (fun _ => c) left right h\n\ntheorem Exists.elim {α : Sort*} {p : α → Prop} {b : Prop}\n    (h : Exists p) (f : (w : α) → p w → b) : b :=\n  Exists.rec (fun _ => b) f h\n","-- Euclid: infinitely many primes, over a custom Nat.\n\nnamespace Shape\n\ninductive Nat : Type where\n  | zero : Nat\n  | succ : Nat → Nat\n\nopen Nat (zero succ)\n\ndef one : Nat := succ zero\ndef two : Nat := succ one\n\ndef add (a b : Nat) : Nat :=\n  Nat.rec (motive := fun _ => Nat) a (fun _ r => succ r) b\n\ndef mul (a b : Nat) : Nat :=\n  Nat.rec (motive := fun _ => Nat) zero (fun _ r => add r a) b\n\ndef factorial (n : Nat) : Nat :=\n  Nat.rec (motive := fun _ => Nat) one (fun k r => mul (succ k) r) n\n\ndef Le (a b : Nat) : Prop := Exists (fun k : Nat => add a k = b)\ndef Lt (a b : Nat) : Prop := Le (succ a) b\ndef Dvd (a b : Nat) : Prop := Exists (fun k : Nat => b = mul a k)\n-- Standard no-proper-divisor definition of primality.\ndef Prime (p : Nat) : Prop :=\n  And (Le two p) ((d : Nat) → Le two d → Lt d p → Dvd d p → False)\n\n-- Equality and constructors.\ndef pred (n : Nat) : Nat :=\n  Nat.rec (motive := fun _ => Nat) zero (fun k _ => k) n\n\ndef IsZero (n : Nat) : Prop :=\n  Nat.rec (motive := fun _ => Prop) True (fun _ _ => False) n\n\ntheorem zeroNeSucc (n : Nat) (e : zero = succ n) : False :=\n  Eq.mp (congrArg IsZero e) True.intro\n\ntheorem succInj {a b : Nat} (e : succ a = succ b) : a = b :=\n  congrArg pred e\n\ntheorem transport {a b : Nat} (P : Nat → Prop) (e : a = b) (h : P a) : P b :=\n  Eq.mp (congrArg P e) h\n\n-- Addition.\ntheorem zeroAdd (a : Nat) : add zero a = a :=\n  Nat.rec (motive := fun n => add zero n = n) rfl\n    (fun _ ih => congrArg succ ih) a\n\ntheorem succAdd (a b : Nat) : add (succ a) b = succ (add a b) :=\n  Nat.rec (motive := fun n => add (succ a) n = succ (add a n)) rfl\n    (fun _ ih => congrArg succ ih) b\n\ntheorem addAssoc (a b c : Nat) : add (add a b) c = add a (add b c) :=\n  Nat.rec (motive := fun n => add (add a b) n = add a (add b n)) rfl\n    (fun _ ih => congrArg succ ih) c\n\ntheorem addComm (a b : Nat) : add a b = add b a :=\n  Nat.rec (motive := fun n => add a n = add n a)\n    (Eq.symm (zeroAdd a))\n    (fun k ih => Eq.trans (congrArg succ ih) (Eq.symm (succAdd k a))) b\n\ntheorem addCancelLeft (a b c : Nat) : add a b = add a c → b = c :=\n  Nat.rec (motive := fun n => add n b = add n c → b = c)\n    (fun e => Eq.trans (Eq.symm (zeroAdd b)) (Eq.trans e (zeroAdd c)))\n    (fun k ih e => ih (succInj (Eq.trans (Eq.symm (succAdd k b))\n      (Eq.trans e (succAdd k c))))) a\n\n-- Multiplication.\ntheorem zeroMul (a : Nat) : mul zero a = zero :=\n  Nat.rec (motive := fun n => mul zero n = zero) rfl (fun _ ih => ih) a\n\ntheorem mulOne (a : Nat) : mul a one = a := zeroAdd a\n\ntheorem mulAdd (a b c : Nat) : mul a (add b c) = add (mul a b) (mul a c) :=\n  Nat.rec (motive := fun n => mul a (add b n) = add (mul a b) (mul a n)) rfl\n    (fun k ih => Eq.trans (congrArg (fun x => add x a) ih)\n      (addAssoc (mul a b) (mul a k) a)) c\n\ntheorem mulAssoc (a b c : Nat) : mul (mul a b) c = mul a (mul b c) :=\n  Nat.rec (motive := fun n => mul (mul a b) n = mul a (mul b n)) rfl\n    (fun k ih => Eq.trans (congrArg (fun x => add x (mul a b)) ih)\n      (Eq.symm (mulAdd a (mul b k) b))) c\n\ntheorem succMul (a b : Nat) : mul (succ a) b = add (mul a b) b :=\n  Nat.rec (motive := fun n => mul (succ a) n = add (mul a n) n) rfl\n    (fun k ih =>\n      Eq.trans (congrArg (fun x => add x (succ a)) ih)\n        (congrArg succ\n          (Eq.trans (addAssoc (mul a k) k a)\n            (Eq.trans (congrArg (add (mul a k)) (addComm k a))\n              (Eq.symm (addAssoc (mul a k) a k)))))) b\n\ntheorem mulComm (a b : Nat) : mul a b = mul b a :=\n  Nat.rec (motive := fun n => mul a n = mul n a)\n    (Eq.symm (zeroMul a))\n    (fun k ih => Eq.trans (congrArg (fun x => add x a) ih)\n      (Eq.symm (succMul k a))) b\n\n-- Order is defined using addition witnesses, not Lean's order.\ntheorem leRefl (a : Nat) : Le a a := Exists.intro zero rfl\n\ntheorem zeroLe (a : Nat) : Le zero a := Exists.intro a (zeroAdd a)\n\ntheorem leTrans (a b c : Nat) (h : Le a b) (g : Le b c) : Le a c :=\n  Exists.elim h (fun k hk => Exists.elim g (fun l hl =>\n    Exists.intro (add k l) (Eq.trans (Eq.symm (addAssoc a k l))\n      (Eq.trans (congrArg (fun x => add x l) hk) hl))))\n\ntheorem leSucc (a b : Nat) (h : Le a b) : Le (succ a) (succ b) :=\n  Exists.elim h (fun k e => Exists.intro k\n    (Eq.trans (succAdd a k) (congrArg succ e)))\n\ntheorem leSuccCancel (a b : Nat) (h : Le (succ a) (succ b)) : Le a b :=\n  Exists.elim h (fun k e => Exists.intro k\n    (succInj (Eq.trans (Eq.symm (succAdd a k)) e)))\n\ntheorem leZero (a : Nat) (h : Le a zero) : a = zero :=\n  Exists.elim h (fun k e => Nat.casesOn\n    (motive := fun j => add a j = zero → a = zero) k\n    (fun eq0 => eq0)\n    (fun j eq0 => False.elim (zeroNeSucc (add a j) (Eq.symm eq0))) e)\n\ntheorem noSuccLeSelf (a : Nat) (h : Le (succ a) a) : False :=\n  Exists.elim h (fun k e =>\n    zeroNeSucc k (Eq.symm (addCancelLeft a (succ k) zero\n      (Eq.trans (Eq.symm (succAdd a k)) e))))\n\ntheorem noSuccLeZero (a : Nat) (h : Le (succ a) zero) : False :=\n  zeroNeSucc a (Eq.symm (leZero (succ a) h))\n\ntheorem leSuccSplit (a b : Nat) (h : Le a (succ b)) : Or (a = succ b) (Le a b) :=\n  Exists.elim h (fun k e => Nat.casesOn\n    (motive := fun j => add a j = succ b → Or (a = succ b) (Le a b)) k\n    (fun eq0 => Or.inl eq0)\n    (fun j eq0 => Or.inr (Exists.intro j (succInj eq0))) e)\n\ntheorem leTotal (a b : Nat) : Or (Le a b) (Le b a) :=\n  Nat.rec (motive := fun x => (y : Nat) → Or (Le x y) (Le y x))\n    (fun y => Or.inl (zeroLe y))\n    (fun k ih y => Nat.casesOn\n      (motive := fun z => Or (Le (succ k) z) (Le z (succ k))) y\n      (Or.inr (zeroLe (succ k)))\n      (fun j => Or.elim (ih j)\n        (fun h => Or.inl (leSucc k j h))\n        (fun h => Or.inr (leSucc j k h)))) a b\n\ntheorem ltOfNotGe (a b : Nat) (h : Le b a → False) : Lt a b :=\n  Or.elim (leTotal a b)\n    (fun hab => Exists.elim hab (fun k e => Nat.casesOn\n      (motive := fun j => add a j = b → Lt a b) k\n      (fun eq0 => False.elim (h (transport (fun x => Le x a) eq0 (leRefl a))))\n      (fun j eq0 => Exists.intro j (Eq.trans (succAdd a j) eq0)) e))\n    (fun hba => False.elim (h hba))\n\ntheorem oneLeTwo : Le one two := Exists.intro one rfl\n\ntheorem twoNonzero (a : Nat) (h : Le two a) (e : a = zero) : False :=\n  noSuccLeZero one (transport (Le two) e h)\n\n-- Strong induction, constructed from the custom Nat recursor.\ntheorem strongInd (P : Nat → Prop)\n    (step : (n : Nat) → ((m : Nat) → Lt m n → P m) → P n) (n : Nat) : P n :=\n  let bounded := Nat.rec (motive := fun k => (m : Nat) → Le m k → P m)\n    (fun m hm => transport P (Eq.symm (leZero m hm))\n      (step zero (fun j hj => False.elim (noSuccLeZero j hj))))\n    (fun k ih m hm => Or.elim (leSuccSplit m k hm)\n      (fun e => transport P (Eq.symm e)\n        (step (succ k) (fun j hj => ih j (leSuccCancel j k hj))))\n      (fun h => ih m h)) n\n  bounded n (leRefl n)\n\n-- Divisibility algebra.\ntheorem dvdRefl (a : Nat) : Dvd a a := Exists.intro one (Eq.symm (mulOne a))\n\ntheorem dvdMulLeft (a b : Nat) : Dvd a (mul a b) := Exists.intro b rfl\n\ntheorem dvdMulRight (a b : Nat) : Dvd b (mul a b) := Exists.intro a (mulComm a b)\n\ntheorem dvdTrans (a b c : Nat) (h : Dvd a b) (g : Dvd b c) : Dvd a c :=\n  Exists.elim h (fun k hk => Exists.elim g (fun l hl =>\n    Exists.intro (mul k l) (Eq.trans hl\n      (Eq.trans (congrArg (fun x => mul x l) hk) (mulAssoc a k l)))))\n\ntheorem leMulSucc (a k : Nat) : Le a (mul a (succ k)) :=\n  Exists.intro (mul a k) (addComm a (mul a k))\n\ntheorem dvdLe (a b : Nat) (h : Dvd a b) (hb : b = zero → False) : Le a b :=\n  Exists.elim h (fun k e => Nat.casesOn\n    (motive := fun j => b = mul a j → Le a b) k\n    (fun eq0 => False.elim (hb eq0))\n    (fun j eq0 => transport (Le a) (Eq.symm eq0) (leMulSucc a j)) e)\n\ntheorem dvdSuccDiff (p a : Nat) (ha : Dvd p a) (hs : Dvd p (succ a)) : Dvd p one :=\n  Exists.elim ha (fun k hk => Exists.elim hs (fun l hl =>\n    Or.elim (leTotal k l)\n      (fun hkl => Exists.elim hkl (fun j hj =>\n        Exists.intro j (addCancelLeft (mul p k) one (mul p j)\n          (Eq.trans (congrArg succ (Eq.symm hk))\n            (Eq.trans hl (Eq.trans (congrArg (mul p) (Eq.symm hj))\n              (mulAdd p k j)))))))\n      (fun hlk => Exists.elim hlk (fun j hj =>\n        False.elim (noSuccLeSelf a (Exists.intro (mul p j)\n          (Eq.trans (congrArg (fun x => add x (mul p j)) hl)\n            (Eq.trans (Eq.symm (mulAdd p l j))\n              (Eq.trans (congrArg (mul p) hj) (Eq.symm hk))))))))))\n\ntheorem notDvdOne (p : Nat) (hp : Le two p) (h : Dvd p one) : False :=\n  noSuccLeSelf one (leTrans two p one hp\n    (dvdLe p one h (fun e => zeroNeSucc zero (Eq.symm e))))\n\n-- Factorials.\ntheorem factorialPos (n : Nat) : Le one (factorial n) :=\n  Nat.rec (motive := fun k => Le one (factorial k)) (leRefl one)\n    (fun k ih => leTrans one (factorial k) (factorial (succ k)) ih\n      (transport (Le (factorial k)) (mulComm (factorial k) (succ k))\n        (leMulSucc (factorial k) k))) n\n\ntheorem dvdFactorial (p n : Nat) (hp : Le two p) : Le p n → Dvd p (factorial n) :=\n  Nat.rec (motive := fun k => Le p k → Dvd p (factorial k))\n    (fun h => False.elim (twoNonzero p hp (leZero p h)))\n    (fun k ih h => Or.elim (leSuccSplit p k h)\n      (fun e => transport (fun x => Dvd x (factorial (succ k))) (Eq.symm e)\n        (dvdMulLeft (succ k) (factorial k)))\n      (fun hpk => dvdTrans p (factorial k) (factorial (succ k))\n        (ih hpk) (dvdMulRight (succ k) (factorial k)))) n\n\n-- Every n >= 2 has a prime divisor. Classical excluded middle is the only\n-- nonconstructive ingredient; no arithmetic library is involved.\ndef HasPrimeDivisor (n : Nat) : Prop :=\n  Le two n → Exists (fun p : Nat => And (Prime p) (Dvd p n))\n\ndef HasProperFactor (n : Nat) : Prop :=\n  Exists (fun d : Nat => And (Le two d) (And (Lt d n) (Dvd d n)))\n\ntheorem primeDivisorStep (n : Nat) (ih : (d : Nat) → Lt d n → HasPrimeDivisor d)\n    : HasPrimeDivisor n :=\n  fun hn => Or.elim (Classical.em (HasProperFactor n))\n    (fun h => Exists.elim h (fun d hd =>\n      Exists.elim (ih d (And.left (And.right hd)) (And.left hd))\n        (fun p hp => Exists.intro p (And.intro (And.left hp)\n          (dvdTrans p d n (And.right hp) (And.right (And.right hd)))))))\n    (fun h => Exists.intro n (And.intro\n      (And.intro hn (fun d hd hlt hdvd => h (Exists.intro d (And.intro hd (And.intro hlt hdvd)))))\n      (dvdRefl n)))\n\ntheorem primeDivisor (n : Nat) : HasPrimeDivisor n :=\n  strongInd HasPrimeDivisor primeDivisorStep n\n\n-- Euclid's argument, with all arithmetic lemmas proved above.\ntheorem infinitelyManyPrimes (n : Nat) : Exists (fun p : Nat => And (Prime p) (Lt n p)) :=\n  let f := factorial n\n  let m := succ f\n  let hm := leSucc one f (factorialPos n)\n  Exists.elim (primeDivisor m hm) (fun p hp =>\n    let hprime := And.left hp\n    let hdiv := And.right hp\n    let htwo := And.left hprime\n    let contra := fun h : Le p n =>\n      let hd := dvdFactorial p n htwo h\n      let h1 := dvdSuccDiff p f hd hdiv\n      notDvdOne p htwo h1\n    let hgt := ltOfNotGe n p contra\n    Exists.intro p (And.intro hprime hgt))\n\nend Shape\n"];
+const DEFAULT_LIB = ["-- The game: types are shapes, proofs are wiring.\n-- Each logic world mirrors a programming world with the same blocks.\n\n/-- Blocks have holes on top and a shape below. Plug shapes into matching holes. -/\nworld \"Functions\"\n\ninductive Bool : Type where\n  | true : Bool\n  | false : Bool\n\ndef flip (b : Bool) : Bool :=\n  Bool.casesOn (motive := fun _ => Bool) b Bool.false Bool.true\n\n/-- Pick a value of shape `Bool`: drag `Bool.true` into the result.\nhint: Click the empty result socket to see what fits. -/\ndef pickOne : Bool := Bool.true\n\n/-- `flip` has a `Bool` hole on top and gives a `Bool`. Plug `b` into it. -/\ndef flipIt (b : Bool) : Bool := flip b\n\n/-- Outputs plug into inputs. Flip twice.\nhint: Two flip blocks, one feeding the other. -/\ndef flipTwice (b : Bool) : Bool := flip (flip b)\n\n/-- Functions are values too. `f` has a hole: plug `b` into it. -/\ndef apply (f : Bool → Bool) (b : Bool) : Bool := f b\n\n/-- Plug `b` into `g`, then the result into `f`. -/\ndef compose (f g : Bool → Bool) (b : Bool) : Bool := f (g b)\n\n/-- Now the twist: a statement is a shape, and a proof is a value of that shape. -/\nworld \"Implication\"\n\n/-- `h` is a proof of `A`. Use it. -/\ntheorem useIt (A : Prop) (h : A) : A := h\n\n/-- `f` turns proofs of `A` into proofs of `B`. Same as `apply`. -/\ntheorem modusPonens (A B : Prop) (f : A → B) (a : A) : B := f a\n\n/-- A proof of `A → A` is a function. Use the `fun` block.\nhint: Drop `fun` into the result, open it, wire its input to its output. -/\ntheorem selfImp (A : Prop) : A → A := fun h => h\n\n/-- Same as `compose`, with proofs. -/\ntheorem impTrans (A B C : Prop) (f : B → C) (g : A → B) : A → C := fun a => f (g a)\n\n/-- A function that ignores its second input.\nhint: A `fun` block with two inputs. -/\ntheorem keep (A B : Prop) : A → B → A := fun a _ => a\n\n/-- A pair holds two things. Drag a part handle to take one out. -/\nworld \"Pairs\" unlock parts\n\ninductive Pair (A B : Type) : Type where\n  | mk : A → B → Pair A B\n\n/-- Swap the halves: take both parts out, build a new pair.\nhint: The small shapes next to `p`'s output are its parts. -/\ndef Pair.swap (p : Pair Bool Bool) : Pair Bool Bool := Pair.mk (Pair.part2 p) (Pair.part1 p)\n\ninductive And (a b : Prop) : Prop where\n  | intro : a → b → And a b\n\n/-- `And a b` is a pair of proofs. Take the left part. -/\ntheorem And.left {a b : Prop} (h : And a b) : a := And.part1 h\n\n/-- Take the right part. -/\ntheorem And.right {a b : Prop} (h : And a b) : b := And.part2 h\n\n/-- Same as `Pair.swap`, with proofs. -/\ntheorem And.swap (a b : Prop) (h : And a b) : And b a := And.intro (And.part2 h) (And.part1 h)\n\n/-- One thing or another. Drag its box into the result to handle both cases. -/\nworld \"Choices\" unlock open\n\ninductive Either (A B : Type) : Type where\n  | left : A → Either A B\n  | right : B → Either A B\n\n/-- Swap the sides of an `Either`.\nhint: Drag the box next to `e` into the result: you get one fun block per case. -/\ndef Either.swap (e : Either Bool Bool) : Either Bool Bool :=\n  Either.open e (fun x => Either.right x) (fun y => Either.left y)\n\ninductive Or (a b : Prop) : Prop where\n  | inl : a → Or a b\n  | inr : b → Or a b\n\n/-- Same as `Either.swap`, with proofs. -/\ntheorem Or.swap (a b : Prop) (h : Or a b) : Or b a := Or.open h (fun x => Or.inr x) (fun y => Or.inl y)\n\n/-- Handle both cases with the functions you are given. -/\ntheorem Or.elim {a b c : Prop} (h : Or a b) (left : a → c) (right : b → c) : c := Or.open h left right\n\n/-- Types with nothing in them, and with exactly one thing. -/\nworld \"Nothing\"\n\ninductive Empty : Type where\n\n/-- `Empty` has no values, so opening it needs no cases. -/\ndef Empty.elim (C : Type) (e : Empty) : C := Empty.open e\n\ninductive False : Prop where\n\ninductive True : Prop where\n  | intro : True\n\n/-- Same for statements: from `False`, anything follows. -/\ntheorem False.elim {C : Sort*} (h : False) : C := False.open h\n\ndef Not (a : Prop) : Prop := a → False\n\n/-- `Not a` means `a → False`. Build that function.\nhint: A fun block whose input `n` takes a proof of `a`. -/\ntheorem notNotIntro (a : Prop) (h : a) : Not (Not a) := fun n => n h\n\naxiom Classical.em (p : Prop) : Or p (Not p)\n\n/-- `a = b` is a statement too. Its only proof is `rfl`. -/\nworld \"Equality\"\n\ninductive Eq {α : Sort*} (a : α) : α → Prop where\n  | refl : Eq a a\n\ninfix:50 \" = \" => Eq\n\n/-- Everything equals itself. -/\ntheorem rfl {α : Sort*} {a : α} : a = a := Eq.refl\n\ntheorem Eq.symm {α : Sort*} {a b : α} (h : a = b) : b = a :=\n  Eq.rec (motive := fun x _ => x = a) rfl h\n\ntheorem Eq.trans {α : Sort*} {a b c : α} (h₁ : a = b) (h₂ : b = c) : a = c :=\n  Eq.rec (motive := fun x _ => a = x) h₁ h₂\n\ntheorem congrArg {α β : Sort*} {a b : α} (f : α → β) (h : a = b) : f a = f b :=\n  Eq.rec (motive := fun x _ => f a = f x) rfl h\n\ntheorem Eq.mp {α β : Type 1} (h : α = β) (a : α) : β :=\n  Eq.rec (motive := fun x _ => x) a h\n\n/-- Flip an equality around with `Eq.symm`. -/\ntheorem flipEq (x y : Bool) (h : x = y) : y = x := Eq.symm h\n\n/-- Chain two equalities with `Eq.trans`. -/\ntheorem chain (x y z : Bool) (h : x = y) (g : y = z) : x = z := Eq.trans h g\n\n/-- Apply `flip` to both sides with `congrArg`. -/\ntheorem flipBoth (x y : Bool) (h : x = y) : flip x = flip y := congrArg flip h\n\n/-- Computation counts: `flip Bool.false` is `Bool.true`, so `rfl` proves it. -/\ntheorem flipFalse : flip Bool.false = Bool.true := rfl\n\n/-- A function whose output shape depends on its input; and a pair whose second part depends on its first. -/\nworld \"For all & exists\"\n\n/-- `h` works for every `b`. Plug in `Bool.true`. -/\ntheorem forTrue (P : Bool → Prop) (h : (b : Bool) → P b) : P Bool.true := h Bool.true\n\ninductive Exists {α : Sort*} (p : α → Prop) : Prop where\n  | intro : (w : α) → p w → Exists p\n\n/-- Give a witness and a proof for it.\nhint: `Exists.intro` with `Bool.false`; then `rfl`. -/\ntheorem someFlip : Exists (fun b : Bool => flip b = Bool.true) := Exists.intro Bool.false rfl\n\n/-- Open the box to use what is inside. -/\ntheorem Exists.elim {α : Sort*} {p : α → Prop} {b : Prop}\n    (h : Exists p) (f : (w : α) → p w → b) : b :=\n  Exists.open h f\n","-- Euclid: infinitely many primes, over a custom Nat.\n\nnamespace Shape\n\n/-- Numbers built from `zero` and `succ`. `Nat.rec` builds functions out of a number, and proofs about it: the same block. -/\nworld \"Recursion = induction\" unlock rec types\n\ninductive Nat : Type where\n  | zero : Nat\n  | succ : Nat → Nat\n\nopen Nat (zero succ)\n\ndef one : Nat := succ zero\ndef two : Nat := succ one\n\n/-- Build addition with `Nat.rec`: start from `a`, add one `succ` per step of `b`.\nhint: motive `fun _ => Nat`, zero case `a`, succ case `fun _ r => succ r`, then `b`. -/\ndef add (a b : Nat) : Nat :=\n  Nat.rec (motive := fun _ => Nat) a (fun _ r => succ r) b\n\ndef mul (a b : Nat) : Nat :=\n  Nat.rec (motive := fun _ => Nat) zero (fun _ r => add r a) b\n\ndef factorial (n : Nat) : Nat :=\n  Nat.rec (motive := fun _ => Nat) one (fun k r => mul (succ k) r) n\n\ndef Le (a b : Nat) : Prop := Exists (fun k : Nat => add a k = b)\ndef Lt (a b : Nat) : Prop := Le (succ a) b\ndef Dvd (a b : Nat) : Prop := Exists (fun k : Nat => b = mul a k)\n-- Standard no-proper-divisor definition of primality.\ndef Prime (p : Nat) : Prop :=\n  And (Le two p) ((d : Nat) → Le two d → Lt d p → Dvd d p → False)\n\n-- Equality and constructors.\ndef pred (n : Nat) : Nat :=\n  Nat.rec (motive := fun _ => Nat) zero (fun k _ => k) n\n\ndef IsZero (n : Nat) : Prop :=\n  Nat.rec (motive := fun _ => Prop) True (fun _ _ => False) n\n\ntheorem zeroNeSucc (n : Nat) (e : zero = succ n) : False :=\n  Eq.mp (congrArg IsZero e) True.intro\n\ntheorem succInj {a b : Nat} (e : succ a = succ b) : a = b :=\n  congrArg pred e\n\ntheorem transport {a b : Nat} (P : Nat → Prop) (e : a = b) (h : P a) : P b :=\n  Eq.mp (congrArg P e) h\n\n-- Addition.\n/-- The same `Nat.rec`, now building a proof: this is induction.\nhint: motive `fun n => add zero n = n`; zero case `rfl`; succ case `congrArg succ ih`. -/\ntheorem zeroAdd (a : Nat) : add zero a = a :=\n  Nat.rec (motive := fun n => add zero n = n) rfl\n    (fun _ ih => congrArg succ ih) a\n\ntheorem succAdd (a b : Nat) : add (succ a) b = succ (add a b) :=\n  Nat.rec (motive := fun n => add (succ a) n = succ (add a n)) rfl\n    (fun _ ih => congrArg succ ih) b\n\ntheorem addAssoc (a b c : Nat) : add (add a b) c = add a (add b c) :=\n  Nat.rec (motive := fun n => add (add a b) n = add a (add b n)) rfl\n    (fun _ ih => congrArg succ ih) c\n\ntheorem addComm (a b : Nat) : add a b = add b a :=\n  Nat.rec (motive := fun n => add a n = add n a)\n    (Eq.symm (zeroAdd a))\n    (fun k ih => Eq.trans (congrArg succ ih) (Eq.symm (succAdd k a))) b\n\ntheorem addCancelLeft (a b c : Nat) : add a b = add a c → b = c :=\n  Nat.rec (motive := fun n => add n b = add n c → b = c)\n    (fun e => Eq.trans (Eq.symm (zeroAdd b)) (Eq.trans e (zeroAdd c)))\n    (fun k ih e => ih (succInj (Eq.trans (Eq.symm (succAdd k b))\n      (Eq.trans e (succAdd k c))))) a\n\n-- Multiplication.\ntheorem zeroMul (a : Nat) : mul zero a = zero :=\n  Nat.rec (motive := fun n => mul zero n = zero) rfl (fun _ ih => ih) a\n\n/-- `mul a one` computes to `add zero a`. Use an earlier level. -/\ntheorem mulOne (a : Nat) : mul a one = a := zeroAdd a\n\ntheorem mulAdd (a b c : Nat) : mul a (add b c) = add (mul a b) (mul a c) :=\n  Nat.rec (motive := fun n => mul a (add b n) = add (mul a b) (mul a n)) rfl\n    (fun k ih => Eq.trans (congrArg (fun x => add x a) ih)\n      (addAssoc (mul a b) (mul a k) a)) c\n\ntheorem mulAssoc (a b c : Nat) : mul (mul a b) c = mul a (mul b c) :=\n  Nat.rec (motive := fun n => mul (mul a b) n = mul a (mul b n)) rfl\n    (fun k ih => Eq.trans (congrArg (fun x => add x (mul a b)) ih)\n      (Eq.symm (mulAdd a (mul b k) b))) c\n\ntheorem succMul (a b : Nat) : mul (succ a) b = add (mul a b) b :=\n  Nat.rec (motive := fun n => mul (succ a) n = add (mul a n) n) rfl\n    (fun k ih =>\n      Eq.trans (congrArg (fun x => add x (succ a)) ih)\n        (congrArg succ\n          (Eq.trans (addAssoc (mul a k) k a)\n            (Eq.trans (congrArg (add (mul a k)) (addComm k a))\n              (Eq.symm (addAssoc (mul a k) a k)))))) b\n\ntheorem mulComm (a b : Nat) : mul a b = mul b a :=\n  Nat.rec (motive := fun n => mul a n = mul n a)\n    (Eq.symm (zeroMul a))\n    (fun k ih => Eq.trans (congrArg (fun x => add x a) ih)\n      (Eq.symm (succMul k a))) b\n\n/-- Everything at once: Euclid's proof that there are infinitely many primes. -/\nworld \"Infinitely many primes\" puzzle all\n\n-- Order is defined using addition witnesses, not Lean's order.\ntheorem leRefl (a : Nat) : Le a a := Exists.intro zero rfl\n\ntheorem zeroLe (a : Nat) : Le zero a := Exists.intro a (zeroAdd a)\n\ntheorem leTrans (a b c : Nat) (h : Le a b) (g : Le b c) : Le a c :=\n  Exists.elim h (fun k hk => Exists.elim g (fun l hl =>\n    Exists.intro (add k l) (Eq.trans (Eq.symm (addAssoc a k l))\n      (Eq.trans (congrArg (fun x => add x l) hk) hl))))\n\ntheorem leSucc (a b : Nat) (h : Le a b) : Le (succ a) (succ b) :=\n  Exists.elim h (fun k e => Exists.intro k\n    (Eq.trans (succAdd a k) (congrArg succ e)))\n\ntheorem leSuccCancel (a b : Nat) (h : Le (succ a) (succ b)) : Le a b :=\n  Exists.elim h (fun k e => Exists.intro k\n    (succInj (Eq.trans (Eq.symm (succAdd a k)) e)))\n\ntheorem leZero (a : Nat) (h : Le a zero) : a = zero :=\n  Exists.elim h (fun k e => Nat.casesOn\n    (motive := fun j => add a j = zero → a = zero) k\n    (fun eq0 => eq0)\n    (fun j eq0 => False.elim (zeroNeSucc (add a j) (Eq.symm eq0))) e)\n\ntheorem noSuccLeSelf (a : Nat) (h : Le (succ a) a) : False :=\n  Exists.elim h (fun k e =>\n    zeroNeSucc k (Eq.symm (addCancelLeft a (succ k) zero\n      (Eq.trans (Eq.symm (succAdd a k)) e))))\n\ntheorem noSuccLeZero (a : Nat) (h : Le (succ a) zero) : False :=\n  zeroNeSucc a (Eq.symm (leZero (succ a) h))\n\ntheorem leSuccSplit (a b : Nat) (h : Le a (succ b)) : Or (a = succ b) (Le a b) :=\n  Exists.elim h (fun k e => Nat.casesOn\n    (motive := fun j => add a j = succ b → Or (a = succ b) (Le a b)) k\n    (fun eq0 => Or.inl eq0)\n    (fun j eq0 => Or.inr (Exists.intro j (succInj eq0))) e)\n\ntheorem leTotal (a b : Nat) : Or (Le a b) (Le b a) :=\n  Nat.rec (motive := fun x => (y : Nat) → Or (Le x y) (Le y x))\n    (fun y => Or.inl (zeroLe y))\n    (fun k ih y => Nat.casesOn\n      (motive := fun z => Or (Le (succ k) z) (Le z (succ k))) y\n      (Or.inr (zeroLe (succ k)))\n      (fun j => Or.elim (ih j)\n        (fun h => Or.inl (leSucc k j h))\n        (fun h => Or.inr (leSucc j k h)))) a b\n\ntheorem ltOfNotGe (a b : Nat) (h : Le b a → False) : Lt a b :=\n  Or.elim (leTotal a b)\n    (fun hab => Exists.elim hab (fun k e => Nat.casesOn\n      (motive := fun j => add a j = b → Lt a b) k\n      (fun eq0 => False.elim (h (transport (fun x => Le x a) eq0 (leRefl a))))\n      (fun j eq0 => Exists.intro j (Eq.trans (succAdd a j) eq0)) e))\n    (fun hba => False.elim (h hba))\n\ntheorem oneLeTwo : Le one two := Exists.intro one rfl\n\ntheorem twoNonzero (a : Nat) (h : Le two a) (e : a = zero) : False :=\n  noSuccLeZero one (transport (Le two) e h)\n\n-- Strong induction, constructed from the custom Nat recursor.\ntheorem strongInd (P : Nat → Prop)\n    (step : (n : Nat) → ((m : Nat) → Lt m n → P m) → P n) (n : Nat) : P n :=\n  let bounded := Nat.rec (motive := fun k => (m : Nat) → Le m k → P m)\n    (fun m hm => transport P (Eq.symm (leZero m hm))\n      (step zero (fun j hj => False.elim (noSuccLeZero j hj))))\n    (fun k ih m hm => Or.elim (leSuccSplit m k hm)\n      (fun e => transport P (Eq.symm e)\n        (step (succ k) (fun j hj => ih j (leSuccCancel j k hj))))\n      (fun h => ih m h)) n\n  bounded n (leRefl n)\n\n-- Divisibility algebra.\ntheorem dvdRefl (a : Nat) : Dvd a a := Exists.intro one (Eq.symm (mulOne a))\n\ntheorem dvdMulLeft (a b : Nat) : Dvd a (mul a b) := Exists.intro b rfl\n\ntheorem dvdMulRight (a b : Nat) : Dvd b (mul a b) := Exists.intro a (mulComm a b)\n\ntheorem dvdTrans (a b c : Nat) (h : Dvd a b) (g : Dvd b c) : Dvd a c :=\n  Exists.elim h (fun k hk => Exists.elim g (fun l hl =>\n    Exists.intro (mul k l) (Eq.trans hl\n      (Eq.trans (congrArg (fun x => mul x l) hk) (mulAssoc a k l)))))\n\ntheorem leMulSucc (a k : Nat) : Le a (mul a (succ k)) :=\n  Exists.intro (mul a k) (addComm a (mul a k))\n\ntheorem dvdLe (a b : Nat) (h : Dvd a b) (hb : b = zero → False) : Le a b :=\n  Exists.elim h (fun k e => Nat.casesOn\n    (motive := fun j => b = mul a j → Le a b) k\n    (fun eq0 => False.elim (hb eq0))\n    (fun j eq0 => transport (Le a) (Eq.symm eq0) (leMulSucc a j)) e)\n\ntheorem dvdSuccDiff (p a : Nat) (ha : Dvd p a) (hs : Dvd p (succ a)) : Dvd p one :=\n  Exists.elim ha (fun k hk => Exists.elim hs (fun l hl =>\n    Or.elim (leTotal k l)\n      (fun hkl => Exists.elim hkl (fun j hj =>\n        Exists.intro j (addCancelLeft (mul p k) one (mul p j)\n          (Eq.trans (congrArg succ (Eq.symm hk))\n            (Eq.trans hl (Eq.trans (congrArg (mul p) (Eq.symm hj))\n              (mulAdd p k j)))))))\n      (fun hlk => Exists.elim hlk (fun j hj =>\n        False.elim (noSuccLeSelf a (Exists.intro (mul p j)\n          (Eq.trans (congrArg (fun x => add x (mul p j)) hl)\n            (Eq.trans (Eq.symm (mulAdd p l j))\n              (Eq.trans (congrArg (mul p) hj) (Eq.symm hk))))))))))\n\ntheorem notDvdOne (p : Nat) (hp : Le two p) (h : Dvd p one) : False :=\n  noSuccLeSelf one (leTrans two p one hp\n    (dvdLe p one h (fun e => zeroNeSucc zero (Eq.symm e))))\n\n-- Factorials.\ntheorem factorialPos (n : Nat) : Le one (factorial n) :=\n  Nat.rec (motive := fun k => Le one (factorial k)) (leRefl one)\n    (fun k ih => leTrans one (factorial k) (factorial (succ k)) ih\n      (transport (Le (factorial k)) (mulComm (factorial k) (succ k))\n        (leMulSucc (factorial k) k))) n\n\ntheorem dvdFactorial (p n : Nat) (hp : Le two p) : Le p n → Dvd p (factorial n) :=\n  Nat.rec (motive := fun k => Le p k → Dvd p (factorial k))\n    (fun h => False.elim (twoNonzero p hp (leZero p h)))\n    (fun k ih h => Or.elim (leSuccSplit p k h)\n      (fun e => transport (fun x => Dvd x (factorial (succ k))) (Eq.symm e)\n        (dvdMulLeft (succ k) (factorial k)))\n      (fun hpk => dvdTrans p (factorial k) (factorial (succ k))\n        (ih hpk) (dvdMulRight (succ k) (factorial k)))) n\n\n-- Every n >= 2 has a prime divisor. Classical excluded middle is the only\n-- nonconstructive ingredient; no arithmetic library is involved.\ndef HasPrimeDivisor (n : Nat) : Prop :=\n  Le two n → Exists (fun p : Nat => And (Prime p) (Dvd p n))\n\ndef HasProperFactor (n : Nat) : Prop :=\n  Exists (fun d : Nat => And (Le two d) (And (Lt d n) (Dvd d n)))\n\ntheorem primeDivisorStep (n : Nat) (ih : (d : Nat) → Lt d n → HasPrimeDivisor d)\n    : HasPrimeDivisor n :=\n  fun hn => Or.elim (Classical.em (HasProperFactor n))\n    (fun h => Exists.elim h (fun d hd =>\n      Exists.elim (ih d (And.left (And.right hd)) (And.left hd))\n        (fun p hp => Exists.intro p (And.intro (And.left hp)\n          (dvdTrans p d n (And.right hp) (And.right (And.right hd)))))))\n    (fun h => Exists.intro n (And.intro\n      (And.intro hn (fun d hd hlt hdvd => h (Exists.intro d (And.intro hd (And.intro hlt hdvd)))))\n      (dvdRefl n)))\n\ntheorem primeDivisor (n : Nat) : HasPrimeDivisor n :=\n  strongInd HasPrimeDivisor primeDivisorStep n\n\n-- Euclid's argument, with all arithmetic lemmas proved above.\ntheorem infinitelyManyPrimes (n : Nat) : Exists (fun p : Nat => And (Prime p) (Lt n p)) :=\n  let f := factorial n\n  let m := succ f\n  let hm := leSucc one f (factorialPos n)\n  Exists.elim (primeDivisor m hm) (fun p hp =>\n    let hprime := And.left hp\n    let hdiv := And.right hp\n    let htwo := And.left hprime\n    let contra := fun h : Le p n =>\n      let hd := dvdFactorial p n htwo h\n      let h1 := dvdSuccDiff p f hd hdiv\n      notDvdOne p htwo h1\n    let hgt := ltOfNotGe n p contra\n    Exists.intro p (And.intro hprime hgt))\n\nend Shape\n"];
 ;
 'use strict';
 // ============================================================================
@@ -355,6 +375,16 @@ function betaAll(t) {
     case 'let': return Let(t.name, betaAll(t.type), betaAll(t.val), betaAll(t.body));
     default: return t;
   }
+}
+function usesVar0(t, d = 0) {
+  if (t.lb <= d) return false;
+  switch (t.t) {
+    case 'bvar': return t.i === d;
+    case 'app': return usesVar0(t.f, d) || usesVar0(t.a, d);
+    case 'pi': case 'lam': return usesVar0(t.dom, d) || usesVar0(t.body, d + 1);
+    case 'let': return usesVar0(t.type, d) || usesVar0(t.val, d) || usesVar0(t.body, d + 1);
+  }
+  return false;
 }
 function headBeta(t) {
   let fn = getAppFn(t);
@@ -1015,7 +1045,7 @@ function ppx(t, names, prec) {
       return paren([ppx(fn, names, 1024), ...ex.map(a => ppx(a, names, 1025))].join(' '), 1024);
     }
     case 'pi': {
-      if (t.body.lb === 0 && t.bi !== 'implicit') return paren(ppx(t.dom, names, 26) + ' → ' + ppx(t.body, [...names, '_'], 25), 25);
+      if (!usesVar0(t.body) && t.bi !== 'implicit') return paren(ppx(t.dom, names, 26) + ' → ' + ppx(t.body, [...names, '_'], 25), 25);
       const n = freshName(t.name, names);
       const b = t.bi === 'implicit' ? ['{', '}'] : ['(', ')'];
       return paren(`${b[0]}${n} : ${ppx(t.dom, names, 0)}${b[1]} → ${ppx(t.body, [...names, n], 25)}`, 25);
@@ -1045,8 +1075,8 @@ function ppx(t, names, prec) {
 
 class ParseError extends Error { constructor(msg, tok) { super(msg); this.line = tok ? tok.line : 0; this.col = tok ? tok.col : 0 } }
 
-const KEYWORDS = new Set(['inductive', 'where', 'def', 'theorem', 'lemma', 'axiom', 'namespace', 'end', 'open', 'fun', 'let', 'Prop', 'Type', 'Sort', 'import', 'infix', 'infixl', 'infixr', 'prefix', 'section', 'sorry', 'example']);
-const COMMANDS = new Set(['inductive', 'def', 'theorem', 'lemma', 'axiom', 'namespace', 'end', 'open', 'import', 'infix', 'infixl', 'infixr', 'prefix', 'section', 'example']);
+const KEYWORDS = new Set(['inductive', 'where', 'def', 'theorem', 'lemma', 'axiom', 'namespace', 'end', 'open', 'fun', 'let', 'Prop', 'Type', 'Sort', 'import', 'infix', 'infixl', 'infixr', 'prefix', 'section', 'sorry', 'example', 'world']);
+const COMMANDS = new Set(['inductive', 'def', 'theorem', 'lemma', 'axiom', 'namespace', 'end', 'open', 'import', 'infix', 'infixl', 'infixr', 'prefix', 'section', 'example', 'world']);
 const FIXED_SYMS = [':=', '=>', '->', '→', '∀', '(', ')', '{', '}', ':', ',', '|', '@', '_', '?', ';', '*', 'λ', '↦'];
 
 const isIdStart = c => /[\p{L}_]/u.test(c) && c !== 'λ';
@@ -1133,12 +1163,20 @@ class Parser {
   command() {
     const t = this.peek();
     const at = { line: t.line, start: t.start };
-    const fin = c => { c.line = at.line; c.start = at.start; c.end = this.peek().k === 'eof' ? this.src.length : this.peek().start; c.text = this.src.slice(c.start, c.end).trimEnd(); return c };
+    const gap = this.src.slice(this.prevEnd || 0, t.start);
+    const dm = [...gap.matchAll(/\/--([\s\S]*?)-\//g)].pop();
+    const doc = dm ? dm[1].trim() : null;
+    const fin = c => { c.line = at.line; c.start = at.start; c.end = this.peek().k === 'eof' ? this.src.length : this.peek().start; c.text = this.src.slice(c.start, c.end).replace(/\/--[\s\S]*?-\/\s*$/, '').trimEnd(); c.doc = doc; this.prevEnd = this.pos; return c };
     if (t.k !== 'kw') throw new ParseError(`expected a command (def, theorem, inductive, …) but found '${t.v}'`, t);
     this.next();
     switch (t.v) {
       case 'import': while (!this.peek().nl && this.peek().k !== 'eof') this.next(); return fin({ k: 'import' });
       case 'namespace': return fin({ k: 'namespace', name: this.ident().v });
+      case 'world': {
+        const nt = this.next(); if (nt.k !== 'str') throw new ParseError('expected a quoted world name', nt);
+        const flags = []; while (!this.peek().nl && (this.peek().k === 'id' || this.peek().k === 'kw')) flags.push(this.next().v);
+        return fin({ k: 'world', name: nt.v, flags });
+      }
       case 'section': if (this.peek().k === 'id' && !this.peek().nl) this.next(); return fin({ k: 'section' });
       case 'end': { const n = (this.peek().k === 'id' && !this.peek().nl) ? this.next().v : null; return fin({ k: 'end', name: n }) }
       case 'open': {
@@ -1362,7 +1400,7 @@ class ElabError extends Error { constructor(msg, at) { super(msg); this.line = a
 
 // Name resolution state for one library load.
 class Scope {
-  constructor() { this.ns = []; this.opens = []; this.allNs = new Set() }
+  constructor() { this.ns = []; this.opens = []; this.allNs = new Set(); this.world = null; this.worlds = [] }
   prefix() { return this.ns.join('.') }
 }
 function resolveGlobal(name, sc) {
@@ -1550,7 +1588,7 @@ function elabBinders(bs, cx) {
 // Load a whole library text into a fresh environment.
 // Returns { env, decls:[...], errors:[...] }.
 function loadLibrary(sources) {
-  const env = new Env(); setEnv(env); resetState();
+  const env = new Env(); setEnv(env); resetState(); env.worlds = [];
   const sc = new Scope();
   const errors = [];
   const ops = [];
@@ -1568,7 +1606,26 @@ function loadLibrary(sources) {
   return { env, errors, scope: sc };
 }
 function qualify(sc, n) { const p = sc.prefix(); return p ? p + '.' + n : n }
+function parseDoc(doc) {
+  if (!doc) return null;
+  const lines = doc.split('\n').map(l => l.trim());
+  const hint = lines.filter(l => /^hint:/i.test(l)).map(l => l.replace(/^hint:\s*/i, '')).join(' ');
+  const intro = lines.filter(l => !/^hint:/i.test(l)).join(' ').replace(/\s+/g, ' ').trim();
+  return { intro, hint };
+}
 function elabCommand(c, sc, file) {
+  if (c.k === 'world') { sc.world = { name: c.name, flags: c.flags, index: sc.worlds.length, doc: parseDoc(c.doc) }; sc.worlds.push(sc.world); ENV.worlds = sc.worlds; return }
+  const before = ENV.list.length;
+  try { return elabCommand_(c, sc, file) }
+  finally {
+    for (let i = before; i < ENV.list.length; i++) {
+      const d = ENV.list[i]; d.world = sc.world;
+      if (i === before || (d.kind !== 'ctor' && !d.generated)) d.doc = d.doc || parseDoc(c.doc);
+      if ((d.kind === 'thm' || d.kind === 'def') && !d.generated && sc.world && (c.doc || (sc.world.flags.includes('all') && d.kind === 'thm'))) d.isLevel = true;
+    }
+  }
+}
+function elabCommand_(c, sc, file) {
   const cx0 = { ids: [], names: [], sc };
   const src = { file, line: c.line, text: c.text };
   DEFEQ_FUEL = 0;
@@ -2170,10 +2227,10 @@ function buildScope(work, sc, term, keyOf, letMap) {
     const key = termKey(t);
     if (memo.has(key)) return memo.get(key);
     let id;
-    if (t.t === 'lam' || (t.t === 'pi' && !(t.body.lb === 0 && t.bi !== 'implicit'))) {
+    if (t.t === 'lam' || (t.t === 'pi' && !(!usesVar0(t.body) && t.bi !== 'implicit'))) {
       const kind = t.t; const names = [], xs = [], doms = [];
       let b = t;
-      while (b.t === kind && (kind === 'lam' || !(b.body.lb === 0 && b.bi !== 'implicit')) && (kind === 'lam' || xs.length === 0 || b.dom.lb === 0 || true)) {
+      while (b.t === kind && (kind === 'lam' || !(!usesVar0(b.body) && b.bi !== 'implicit'))) {
         if (kind === 'pi' && xs.length && collectFVars(b.dom).size && [...collectFVars(b.dom)].some(i => xs.some(x => x.id === i))) break;
         const x = newFVar(b.name, b.dom); names.push(niceName(b.name)); xs.push(x); doms.push(b.dom); b = instantiate(b.body, x);
       }
@@ -2185,7 +2242,7 @@ function buildScope(work, sc, term, keyOf, letMap) {
       xs.forEach((x, j) => keyOf.set(x.id, `${inner.id}.${j}`));
       buildScope(work, inner, b, keyOf, letMap);
     } else if (t.t === 'pi') {
-      id = add({ kind: 'arrow', inputs: [nodeOf(t.dom), nodeOf(t.body)] });
+      id = add({ kind: 'arrow', inputs: [nodeOf(t.dom), nodeOf(instantiate(t.body, Sort(0)))] });
     } else if (t.t === 'sort') {
       id = add({ kind: 'head', head: { s: t.l }, arity: 0, inputs: [] });
     } else {
@@ -2451,7 +2508,7 @@ function partsOf(NR) {
   const h = getAppFn(w); if (h.t !== 'const') return [];
   const d = ENV.get(h.n); if (!d || !d.parts || !d.parts.length) return [];
   const args = getAppArgs(w);
-  return d.parts.filter(p => declAllowed(ENV.get(p.name), curDecl())).map(p => {
+  return d.parts.filter(p => declAllowed(ENV.get(p.name), curDecl()) && !hiddenByWorld(ENV.get(p.name))).map(p => {
     let ty = null; try { ty = betaAll(instMV(inferType(mkApps(Const(p.name), [...args, NR.term])))) } catch (e) { }
     return { ...p, ty };
   }).filter(p => p.ty);
@@ -2463,7 +2520,7 @@ function openableOf(NR) {
   let w; try { w = whnf(instMV(NR.typeF)) } catch (e) { return null }
   const h = getAppFn(w); if (h.t !== 'const') return null;
   const d = ENV.get(h.n);
-  if (!d || d.kind !== 'ind' || d.level !== 0 || !d.open || !declAllowed(ENV.get(d.open), curDecl())) return null;
+  if (!d || d.kind !== 'ind' || d.level !== 0 || !d.open || !declAllowed(ENV.get(d.open), curDecl()) || hiddenByWorld(ENV.get(d.open))) return null;
   if (d.ctors.length === 1 && (d.parts || []).length) return null; // takes parts instead (e.g. And)
   if (d.ctors.length === 1 && !ENV.get(d.ctors[0]).nfields) return null; // nothing inside (True)
   return d;
@@ -2581,7 +2638,7 @@ function isWorkspaceDecl(d) { return d && (d.kind === 'thm' || d.kind === 'def' 
 
 // ------------------------------ library ------------------------------------
 function applyLibrary() {
-  const r = loadLibrary([{ name: 'prelude.lean', text: S.lib[0] }, { name: 'puzzle.lean', text: S.lib[1] }]);
+  const r = loadLibrary([{ name: 'game.lean', text: S.lib[0] }, { name: 'primes.lean', text: S.lib[1] }]);
   S.loadErrors = r.errors;
   seedAtoms(); S.refCache = new Map(); CANON.clear();
   renderLevels();
@@ -2736,9 +2793,24 @@ function runTests(d, term) {
   }
   return { rows, passed: rows.filter(r => r.ok).length, total: rows.length };
 }
+// ---------------- worlds & levels ----------------
+function levelList() { return ENV.list.filter(d => d.isLevel) }
+function levelPos(d) { const ls = levelList().filter(x => x.world === d.world); return { k: ls.indexOf(d) + 1, n: ls.length } }
+function unlocked(flag) {
+  const d = curDecl(); const wi = d && d.world ? d.world.index : (ENV.worlds || []).length;
+  return (ENV.worlds || []).some(w => w.index <= wi && w.flags.includes(flag)) || !(ENV.worlds || []).length;
+}
+// blocks a world has not introduced yet stay out of the palette and suggestions
+function hiddenByWorld(d) {
+  if (!d) return false;
+  if ((d.kind === 'rec' || (d.generated && /\.casesOn$/.test(d.name))) && !unlocked('rec')) return true;
+  if (d.part && !unlocked('parts')) return true;
+  if (d.openOf && !unlocked('open')) return true;
+  return false;
+}
 function defaultDecl() {
-  const ws = ENV.list.filter(d => isWorkspaceDecl(d) && d.src?.file === 'puzzle.lean');
-  return (ws.find(d => /infinitelyManyPrimes$/.test(d.name)) || ws.at(-1) || ENV.list.find(isWorkspaceDecl) || ENV.list[0])?.name;
+  const ls = levelList();
+  return (ls.find(d => !S.store.solved[d.name]) || ls.at(-1) || ENV.list.find(isWorkspaceDecl) || ENV.list[0])?.name;
 }
 
 // ------------------------------ open / refresh ------------------------------
@@ -2746,7 +2818,7 @@ function openDecl(name, mode) {
   const d = ENV.get(name); if (!d) return;
   S.decl = name; S.scope = 's0'; S.sel = null; if (S.pick) cancelPick(); S.compat = null;
   if (isWorkspaceDecl(d)) {
-    if (!S.store.works[name]) S.store.works[name] = { mode: d.value && d.kind === 'thm' ? 'puzzle' : 'build' };
+    if (!S.store.works[name]) S.store.works[name] = { mode: d.value && d.world && d.world.flags.includes('puzzle') ? 'puzzle' : 'build' };
     if (mode) S.store.works[name].mode = mode;
     if (modeOf() === 'reference' && !d.value) S.store.works[name].mode = 'build';
     if (modeOf() === 'puzzle' && !d.value) S.store.works[name].mode = 'build';
@@ -2823,7 +2895,7 @@ function applyHints() {
   }
 }
 // ---------------- Solved! ----------------
-function puzzleDecls() { return ENV.list.filter(x => isWorkspaceDecl(x) && x.src?.file === 'puzzle.lean') }
+function puzzleDecls() { return levelList() }
 function nextUnsolved(after) {
   const ds = puzzleDecls(), i = ds.findIndex(x => x.name === after);
   return [...ds.slice(i + 1), ...ds.slice(0, Math.max(0, i))].find(x => !S.store.solved[x.name]);
@@ -2851,7 +2923,23 @@ function renderProgress() {
   const ds = puzzleDecls(), done = ds.filter(x => S.store.solved[x.name]).length;
   el_.textContent = `★ ${done}/${ds.length} solved`;
 }
-function renderAll() { renderProgress(); renderHeader(); renderCrumbs(); renderModes(); renderCanvas(); renderInspector(); renderBottom(); renderPalette(); renderLevelsSel() }
+function richText(t) { return t.split('`').map((p, i) => i % 2 ? h('code', { class: 'ic' }, p) : p) }
+function renderLevelBar() {
+  const bar = $('levelbar'); if (!bar) return;
+  const d = curDecl();
+  if (!d || !d.world || !(d.isLevel || d.doc)) { bar.hidden = true; return }
+  bar.hidden = false; bar.replaceChildren();
+  const pos = d.isLevel ? levelPos(d) : null;
+  bar.append(h('div', { class: 'lb-head' }, h('span', { class: 'lb-world' }, d.world.name), pos ? h('span', { class: 'lb-num' }, `Level ${pos.k}/${pos.n}`) : null, h('span', { class: 'lb-title' }, dispName(d.name))));
+  if (d.doc && d.doc.intro) bar.append(h('div', { class: 'lb-intro' }, ...richText(d.doc.intro)));
+  if (d.doc && d.doc.hint) {
+    const hb = h('button', { class: 'lb-hintbtn' }, 'Hint');
+    const ht = h('div', { class: 'lb-hint', hidden: '' }, ...richText(d.doc.hint));
+    hb.onclick = () => { ht.hidden = !ht.hidden };
+    bar.append(hb, ht);
+  }
+}
+function renderAll() { renderProgress(); renderLevelBar(); renderHeader(); renderCrumbs(); renderModes(); renderCanvas(); renderInspector(); renderBottom(); renderPalette(); renderLevelsSel() }
 
 // ------------------------------ header / levels -----------------------------
 function renderHeader() {
@@ -2875,16 +2963,14 @@ function renderHeader() {
 }
 function renderLevels() {
   const box = $('levels'); box.replaceChildren();
-  for (const file of ['puzzle.lean', 'prelude.lean']) {
-    const ds = ENV.list.filter(d => d.src?.file === file && !d.generated && d.kind !== 'ctor');
-    if (!ds.length) continue;
-    const g = h('div', { class: 'group' }, h('h3', {}, file === 'puzzle.lean' ? 'Puzzle' : 'Prelude', h('span', {}, file === 'puzzle.lean' ? `${ds.filter(d => S.store.solved[d.name]).length}/${ds.filter(isWorkspaceDecl).length} built` : '')));
-    for (const d of ds) {
-      const ws = isWorkspaceDecl(d), done = S.store.solved[d.name];
-      const st = ws ? (done ? '✓' : d.kind === 'thm' ? '○' : '·') : d.kind === 'ind' ? '◆' : '★';
-      g.append(h('div', { class: 'level', 'data-decl': d.name, onclick: () => openDecl(d.name), title: pp(d.type) },
-        h('span', { class: 'st' + (done ? ' done' : '') }, st), shorten(dispName(d.name), 26), h('span', { class: 'k' }, { thm: d.unproved ? 'open' : 'theorem', def: 'def', ind: 'type', axiom: d.unproved ? 'open' : 'axiom' }[d.kind] || '')));
-    }
+  for (const w of ENV.worlds || []) {
+    const ls = levelList().filter(d => d.world === w); if (!ls.length) continue;
+    const done = ls.filter(d => S.store.solved[d.name]).length;
+    const g = h('div', { class: 'group world' }, h('h3', {}, w.name, h('span', {}, `${done}/${ls.length}`)));
+    if (w.doc && w.doc.intro) g.append(h('p', { class: 'wdoc' }, ...richText(w.doc.intro)));
+    const chips = h('div', { class: 'chips' });
+    ls.forEach((d, i) => chips.append(h('button', { class: 'chip level' + (S.store.solved[d.name] ? ' done' : ''), 'data-decl': d.name, title: dispName(d.name) + ' : ' + pp(d.type), onclick: () => openDecl(d.name) }, S.store.solved[d.name] ? '✓' : String(i + 1))));
+    g.append(chips);
     box.append(g);
   }
   if (S.loadErrors.length) box.prepend(h('div', { class: 'card' }, h('div', { class: 'err' }, S.loadErrors.length + ' library error(s) — open “Library source” to fix.')));
@@ -3544,13 +3630,14 @@ function renderPalette() {
     if (g.children.length > 1) box.append(g);
   }
   const bg = h('div', { class: 'group' }, h('h3', {}, 'Builders'));
+  const showTypes = unlocked('types');
   [[{ kind: 'lam' }, 'function  fun x ↦ …', 'a function = a proof of A → B (opens a scope)', ['λ', '?', '?']], [{ kind: 'pi' }, 'type  (x : A) → B', 'builds a type (whose type is Prop/Type)', ['Π', '?', '?']], [{ kind: 'arrow' }, 'type  A → B', 'builds a type (whose type is Prop/Type)', ['Π', '?', '?']], [{ kind: 'sort', ref: { s: 0 } }, 'Prop', 'the type of propositions', 'Prop'], [{ kind: 'sort', ref: { s: 1 } }, 'Type', 'the type of data types', 'Type']]
-    .forEach(([it, l, ty, dt]) => { if (match(l)) bg.append(item(it, l, ty, it.kind === 'sort' ? 'Type' : dt)) });
+    .forEach(([it, l, ty, dt]) => { if (match(l) && (it.kind === 'lam' || showTypes)) bg.append(item(it, l, ty, it.kind === 'sort' ? 'Type' : dt)) });
   if (bg.children.length > 1) box.append(bg);
   const groups = [['Types', x => x.kind === 'ind'], ['Constructors', x => x.kind === 'ctor'], ['Definitions', x => x.kind === 'def' && !x.generated], ['Theorems', x => x.kind === 'thm' || x.kind === 'axiom'], ['Eliminators', x => x.kind === 'rec' || x.generated]];
   for (const [title, f] of groups) {
     const g = h('div', { class: 'group' }, h('h3', {}, title));
-    const ds = ENV.list.filter(x => f(x) && declAllowed(x, d) && match(dispName(x.name)));
+    const ds = ENV.list.filter(x => f(x) && declAllowed(x, d) && !hiddenByWorld(x) && match(dispName(x.name)));
     if (title === 'Theorems') ds.reverse();
     for (const x of ds) g.append(item({ kind: 'const', ref: { c: x.name } }, dispName(x.name), pp(x.type) + paletteSummary(x), dtree(x.type, 2), '', false, dispName(x.name)));
     if (ds.length) box.append(g);
@@ -3624,6 +3711,8 @@ function verifiedSuggestions(destId, slot) {
   const work = curWork(), base = baseErrs(), out = [];
   const t0 = performance.now();
   for (const s of suggestFor(S.R, S.scope, destId, slot, 60)) {
+    if (s.ref && s.ref.c && hiddenByWorld(ENV.get(s.ref.c))) continue;
+    if (s.builder && s.kind !== 'sort' && s.kind !== 'lam' && !unlocked('types')) continue;
     if (s.builder && s.kind !== 'sort') { out.push(s); continue }
     if (performance.now() - t0 > 900) break;
     const n = { id: 'trial', kind: 'head', head: s.ref, arity: s.arity || 0, inputs: Array(s.arity || 0).fill(null), x: 0, y: 0 };

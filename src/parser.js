@@ -9,8 +9,8 @@
 
 class ParseError extends Error { constructor(msg, tok) { super(msg); this.line = tok ? tok.line : 0; this.col = tok ? tok.col : 0 } }
 
-const KEYWORDS = new Set(['inductive', 'where', 'def', 'theorem', 'lemma', 'axiom', 'namespace', 'end', 'open', 'fun', 'let', 'Prop', 'Type', 'Sort', 'import', 'infix', 'infixl', 'infixr', 'prefix', 'section', 'sorry', 'example']);
-const COMMANDS = new Set(['inductive', 'def', 'theorem', 'lemma', 'axiom', 'namespace', 'end', 'open', 'import', 'infix', 'infixl', 'infixr', 'prefix', 'section', 'example']);
+const KEYWORDS = new Set(['inductive', 'where', 'def', 'theorem', 'lemma', 'axiom', 'namespace', 'end', 'open', 'fun', 'let', 'Prop', 'Type', 'Sort', 'import', 'infix', 'infixl', 'infixr', 'prefix', 'section', 'sorry', 'example', 'world']);
+const COMMANDS = new Set(['inductive', 'def', 'theorem', 'lemma', 'axiom', 'namespace', 'end', 'open', 'import', 'infix', 'infixl', 'infixr', 'prefix', 'section', 'example', 'world']);
 const FIXED_SYMS = [':=', '=>', '->', '→', '∀', '(', ')', '{', '}', ':', ',', '|', '@', '_', '?', ';', '*', 'λ', '↦'];
 
 const isIdStart = c => /[\p{L}_]/u.test(c) && c !== 'λ';
@@ -97,12 +97,20 @@ class Parser {
   command() {
     const t = this.peek();
     const at = { line: t.line, start: t.start };
-    const fin = c => { c.line = at.line; c.start = at.start; c.end = this.peek().k === 'eof' ? this.src.length : this.peek().start; c.text = this.src.slice(c.start, c.end).trimEnd(); return c };
+    const gap = this.src.slice(this.prevEnd || 0, t.start);
+    const dm = [...gap.matchAll(/\/--([\s\S]*?)-\//g)].pop();
+    const doc = dm ? dm[1].trim() : null;
+    const fin = c => { c.line = at.line; c.start = at.start; c.end = this.peek().k === 'eof' ? this.src.length : this.peek().start; c.text = this.src.slice(c.start, c.end).replace(/\/--[\s\S]*?-\/\s*$/, '').trimEnd(); c.doc = doc; this.prevEnd = this.pos; return c };
     if (t.k !== 'kw') throw new ParseError(`expected a command (def, theorem, inductive, …) but found '${t.v}'`, t);
     this.next();
     switch (t.v) {
       case 'import': while (!this.peek().nl && this.peek().k !== 'eof') this.next(); return fin({ k: 'import' });
       case 'namespace': return fin({ k: 'namespace', name: this.ident().v });
+      case 'world': {
+        const nt = this.next(); if (nt.k !== 'str') throw new ParseError('expected a quoted world name', nt);
+        const flags = []; while (!this.peek().nl && (this.peek().k === 'id' || this.peek().k === 'kw')) flags.push(this.next().v);
+        return fin({ k: 'world', name: nt.v, flags });
+      }
       case 'section': if (this.peek().k === 'id' && !this.peek().nl) this.next(); return fin({ k: 'section' });
       case 'end': { const n = (this.peek().k === 'id' && !this.peek().nl) ? this.next().v : null; return fin({ k: 'end', name: n }) }
       case 'open': {

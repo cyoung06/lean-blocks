@@ -6,5 +6,5 @@ export function loadCore(files = ['tt.js', 'parser.js', 'elab.js', 'graph.js']) 
   return ctx;
 }
 export const libs = () => [
-  { name: 'prelude.lean', text: fs.readFileSync(root + 'src/lib/prelude.lean', 'utf8') },
+  { name: 'game.lean', text: fs.readFileSync(root + 'src/lib/game.lean', 'utf8') },
   { name: 'primes.lean', text: fs.readFileSync(root + 'src/lib/primes.lean', 'utf8') }];
