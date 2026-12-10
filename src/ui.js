@@ -23,16 +23,34 @@ function atomIdx(s) { if (ATOMS.has(s)) return ATOMS.get(s); let x = 7; for (con
 const isMetaS = t => typeof t === 'string' && t.startsWith('?');
 const unknownT = t => Array.isArray(t) ? t.some(unknownT) : isMetaS(t);
 const headS = t => Array.isArray(t) ? headS(t[0]) : t;
-function col(t) { return unknownT(t) ? '#8294ac' : pal[atomIdx(headS(t)) % pal.length] }
+function col(t) { return unknownT(t) || headS(t) === '□' ? '#8294ac' : pal[atomIdx(headS(t)) % pal.length] }
+// Holes cut into the current glyph (input slots of function types), and the
+// leaves drawn so far (so each can be labelled with its name).
+let HOLES = null, LEAVES = null;
 function outline(t, x, y, w, h, time = 0) {
   let l = x - w / 2, r = x + w / 2, u = y - h / 2, b = y + h / 2, al = x - w * .12, ar = x + w * .12;
+  // A function type looks like what it does: a plate with ONE hole shaped like
+  // the input, on top of the result. a → b → c is a → (b → c), so the result of
+  // the top plate is itself a function shape (a b-plate on a c body): curried.
+  if (Array.isArray(t) && t[0] === 'Π' && t.length === 3) {
+    let depth = 0; for (let q = t; Array.isArray(q) && q[0] === 'Π' && q.length === 3; q = q[2]) depth++;
+    const ph = h * .42 / (1 + .55 * (depth - 1));
+    const body = outline(t[2], x, u + ph + (h - ph) / 2, w, h - ph, time);
+    if (HOLES) {
+      const d = t[1], sw = Array.isArray(d) ? Math.min(w * .5, 60) : Math.min(w * .3, ph * .95);
+      HOLES.push(outline(d, x, u + ph * .52, sw, ph * .64, time));
+    }
+    return [[ar, u], [r - w * .02, u], [r, u + ph * .2], [r, u + ph], ...body.slice(1), [l, u + ph], [l, u + ph * .2], [l + w * .02, u], [al, u]];
+  }
   if (Array.isArray(t)) {
-    let n = t.length, rail = h * .21, rb = u + rail, ct = rb + h * .10, ch = b - ct, weights = t.map(z => Array.isArray(z) ? Math.min(3, Math.sqrt(z.length)) : 1), total = weights.reduce((a, b) => a + b, 0), bounds = [l];
+    let n = t.length, rail = h * .21, rb = u + rail, ct = rb + h * .10, ch = b - ct, weights = t.map(z => Array.isArray(z) ? Math.min(3, Math.sqrt(z.length)) : .6 + .14 * leafLen(z)), total = weights.reduce((a, b) => a + b, 0), bounds = [l];
     weights.forEach(v => bounds.push(bounds.at(-1) + w * v / total));
     let pts = [[ar, u], [r - w * .025, u], [r, u + rail * .28], [r, rb]];
     for (let i = n - 1; i >= 0; i--) { let step = bounds[i + 1] - bounds[i], child = outline(t[i], bounds[i] + step * .5, ct + ch / 2, step * .85, ch, time); pts.push([child[0][0], rb], ...child, [child.at(-1)[0], rb]) }
     pts.push([l, rb], [l, u + rail * .28], [l + w * .025, u], [al, u]); return pts;
   }
+  if (t === '□') { if (LEAVES) LEAVES.push({ x, y, w, h, t }); return [[ar, u], [r, u], [r, b], [l, b], [l, u], [al, u], [al, u + h * .18], [ar, u + h * .18]] }
+  if (LEAVES && !Array.isArray(t)) LEAVES.push({ x, y, w, h, t });
   if (isMetaS(t)) {
     // each distinct unknown gets its own wave (frequency, depth, side), all still wavy = "not yet known"
     const k = atomIdx(t), fr = 2 + k % 4, dp = .2 + (k >> 2) % 4 * .06, ph = (k % 7);
@@ -41,16 +59,52 @@ function outline(t, x, y, w, h, time = 0) {
     else { pts.push([r, b], [l, b]); for (let i = 1; i <= 18; i++) { let q = i / 18; pts.push([l + w * dp * (.5 + .5 * Math.sin(q * Math.PI * fr + time + ph)) * Math.sin(q * Math.PI), b - q * h]) } }
     pts.push([l, u], [al, u]); return pts;
   }
-  let k = atomIdx(t), f = k % 6, cycle = Math.floor(k / 6), d = .11 + .24 * ((cycle % 37 + 1) / 38), v = .22 + .27 * ((Math.floor(cycle / 37) % 19 + 1) / 20);
-  if (f === 0) return [[ar, u], [r, u], [r, b], [l, b], [l, u + h * (v + .25)], [l + w * d, u + h * (v + .25)], [l + w * d, u + h * v], [l, u + h * v], [l, u], [al, u]];
-  if (f === 1) return [[ar, u], [r - w * d, u], [r, u + h * v], [r, b], [l, b], [l, u], [al, u]];
-  if (f === 2) return [[ar, u], [r, u], [r, b - h * v], [r - w * d, b - h * v], [r - w * d, b], [l, b], [l, u], [al, u]];
-  if (f === 3) return [[ar, u], [r, u], [r, b], [l, b], [l, u + h * v], [l + w * d, u], [al, u]];
-  if (f === 4) return [[ar, u], [r, u], [r, b], [x + w * d, b], [x, b - h * v], [x - w * d, b], [l, b], [l, u], [al, u]];
-  return [[ar, u], [r, u], [r, u + h * v], [r - w * d, u + h * v], [r - w * d, u + h * (v + .24)], [r, u + h * (v + .24)], [r, b], [l, b], [l, u], [al, u]];
+  return leafShape(atomIdx(t), x, y, w, h);
 }
-function glyph(t, x, y, w, h, time = 0) { return outline(t, x, y, w, h, time).map(([a, b], i) => `${i ? 'L' : 'M'}${a.toFixed(2)} ${b.toFixed(2)}`).join(' ') + ' Z' }
-function gsize(t) { return Array.isArray(t) ? [Math.min(118, 50 + 13 * t.length), 43] : [30, 30] }
+// Leaf silhouettes: 12 families × small variations. Every outline runs
+// clockwise from just right of top-centre to just left of it, so it can hang
+// from a parent frame's rail like any other child.
+function leafShape(k, x, y, w, h) {
+  const l = x - w / 2, r = x + w / 2, u = y - h / 2, b = y + h / 2, al = x - w * .12, ar = x + w * .12;
+  const fam = k % 12, vi = Math.floor(k / 12), v = (vi % 5) / 5, cyc = Math.floor(vi / 5);
+  const arc = (cx, cy, rx, ry, a0, a1, n = 10) => { const out = []; for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * i / n; out.push([cx + rx * Math.cos(a), cy + ry * Math.sin(a)]) } return out };
+  switch (fam) {
+    case 0: { // notched rectangles (the original families)
+      const f = vi % 6, d = .11 + .24 * ((cyc % 37 + 1) / 38), vv = .22 + .27 * ((Math.floor(cyc / 37) % 19 + 1) / 20);
+      if (f === 0) return [[ar, u], [r, u], [r, b], [l, b], [l, u + h * (vv + .25)], [l + w * d, u + h * (vv + .25)], [l + w * d, u + h * vv], [l, u + h * vv], [l, u], [al, u]];
+      if (f === 1) return [[ar, u], [r - w * d, u], [r, u + h * vv], [r, b], [l, b], [l, u], [al, u]];
+      if (f === 2) return [[ar, u], [r, u], [r, b - h * vv], [r - w * d, b - h * vv], [r - w * d, b], [l, b], [l, u], [al, u]];
+      if (f === 3) return [[ar, u], [r, u], [r, b], [l, b], [l, u + h * vv], [l + w * d, u], [al, u]];
+      if (f === 4) return [[ar, u], [r, u], [r, b], [x + w * d, b], [x, b - h * vv], [x - w * d, b], [l, b], [l, u], [al, u]];
+      return [[ar, u], [r, u], [r, u + h * vv], [r - w * d, u + h * vv], [r - w * d, u + h * (vv + .24)], [r, u + h * (vv + .24)], [r, b], [l, b], [l, u], [al, u]];
+    }
+    case 1: return arc(x, y, w / 2, h / 2, -Math.PI / 2 + .25, Math.PI * 1.5 - .25, 24); // ellipse
+    case 2: return [[x + w * .08, u + h * .08], [r, y], [x, b], [l, y], [x - w * .08, u + h * .08]]; // diamond
+    case 3: return [[ar, u], [r, u], [x + w * .08 * v, b], [x - w * .08 * v, b], [l, u], [al, u]]; // triangle
+    case 4: { const c = .18 + .1 * v; return [[ar, u], [r - w * c, u], [r, y], [r - w * c, b], [l + w * c, b], [l, y], [l + w * c, u], [al, u]] } // hexagon
+    case 5: { const s = .45 + .2 * v; return [[ar, u], [r, u], [r, u + h * s], [x, b], [l, u + h * s], [l, u], [al, u]] } // house (pointing down)
+    case 6: { const rr = Math.min(h / 2, w / 2); return [[ar, u], [r - rr, u], ...arc(r - rr, y, rr, h / 2, -Math.PI / 2, Math.PI / 2, 8).slice(1), [l + rr, b], ...arc(l + rr, y, rr, h / 2, Math.PI / 2, Math.PI * 1.5, 8).slice(1), [al, u]] } // pill
+    case 7: { const c = .16 + .12 * v; return [[ar, u], [r, u], [r - w * c, b], [l + w * c, b], [l, u], [al, u]] } // trapezoid
+    case 8: { const c = .25 + .2 * v; return [[ar, u], [r, u], [r, b], [x, b - h * c], [l, b], [l, u], [al, u]] } // chevron cut
+    case 9: { const a = .3 + .08 * v, c = .3 + .08 * v; return [[ar, u], [r - w * a, u], [r - w * a, u + h * c], [r, u + h * c], [r, b - h * c], [r - w * a, b - h * c], [r - w * a, b], [l + w * a, b], [l + w * a, b - h * c], [l, b - h * c], [l, u + h * c], [l + w * a, u + h * c], [l + w * a, u], [al, u]] } // cross
+    case 10: { const n = 3 + (vi % 2), out = [[ar, u], [r, u], [r, b - h * .2]]; for (let i = n - 1; i >= 0; i--) { const cx = l + w * (i + .5) / n; out.push(...arc(cx, b - h * .2, w / n / 2, h * .2, 0, Math.PI, 6)) } out.push([l, u], [al, u]); return out } // scalloped
+    default: { const c = .22 + .12 * v; return [[ar, u], [r - w * c, u], [r, y], [r - w * c, b], [l, b], [l + w * c * .6, y], [l, u], [al, u]] } // arrow tag
+  }
+}
+function glyph(t, x, y, w, h, time = 0) {
+  const outer = HOLES; HOLES = [];
+  const sub = pts => pts.map(([a, b], i) => `${i ? 'L' : 'M'}${a.toFixed(2)} ${b.toFixed(2)}`).join(' ') + ' Z';
+  const main = sub(outline(t, x, y, w, h, time));
+  const holes = HOLES.map(sub).join(' ');
+  HOLES = outer;
+  return holes ? main + ' ' + holes : main;
+}
+function leafLen(z) { const n = typeof z === 'string' && !z.startsWith('?') && !z.startsWith('#') ? z.split('.').pop() : '·'; return Math.min(9, n.length) }
+function gsize(t) {
+  if (!Array.isArray(t)) return [Math.max(30, 10 + 8.5 * leafLen(t)), 30];
+  if (Array.isArray(t) && t[0] === 'Π') { let d = 0, q = t; while (Array.isArray(q) && q[0] === 'Π' && q.length === 3) { d++; q = q[2] } const [bw, bh] = gsize(q); return [Math.min(440, Math.max(60, bw + 8)), Math.min(96, bh + 22 * d)] }
+  return [Math.min(440, 26 + t.reduce((a, z) => a + (Array.isArray(z) ? 26 * Math.sqrt(z.length) + 6 * z.length : 10 + 6 * leafLen(z)), 0)), 43];
+}
 // display tree of a term: heads with explicit arguments, Π/λ as frames
 // Shapes show *values*, so data is drawn in computed form: `two`, `succ one`
 // and `add one one` are the same value and get the same shape. Only data
@@ -87,7 +141,13 @@ function canonData(t) {
 function dtree(t, depth = 0) {
   if (!t) return '?';
   try { t = instMV(t) } catch (e) { }
-  if (depth > 4) return '…';
+  // cut off deep structure as a single mark: wavy if anything unknown is inside
+  const isHole = (t.t === 'mvar') || (t.t === 'app' && getAppFn(t).t === 'mvar'); // unknowns keep their own wave
+  if (!isHole && (depth > 4 || (depth > 3 && (t.t === 'app' || t.t === 'pi' || t.t === 'lam')))) {
+    if (!t.mv) return '…';
+    const m = [...collectMetas(t)][0]; // too deep to draw: show the hidden unknown's own wave
+    return m ? '?' + (meta(m)?.name || '') + '#' + m : '?…';
+  }
   if (t.t === 'const' || (t.t === 'app' && getAppFn(t).t !== 'mvar')) { const c = canonData(t); if (c) t = c }
   switch (t.t) {
     case 'sort': return t.l === 0 ? 'Prop' : t.l === 1 ? 'Type' : t.l >= SORT_STAR ? 'Sort*' : 'Type ' + (t.l - 1);
@@ -108,28 +168,52 @@ function dtree(t, depth = 0) {
   return '?';
 }
 let ANIM = [];
+// Short readable text for a leaf of the shape tree.
+function leafNames(s) {
+  if (typeof s !== 'string') return ['·'];
+  if (s === '…' || s === '?…') return ['…'];
+  if (s.startsWith('?')) return ['?'];
+  if (s.startsWith('#')) return ['·'];
+  if (s === '□') return [''];
+  const n = s.split('.').pop();
+  return [n, n.slice(0, 4), n.slice(0, 3), n.slice(0, 1)];
+}
 function tileEl(parent, dt, x, y, w, h, opts = {}) {
   const c = col(dt);
-  const e = el('path', { d: glyph(dt, x, y, w, h), class: 'tile', fill: opts.fill ?? (c + '38'), stroke: opts.stroke ?? c }, parent);
+  const prev = LEAVES; LEAVES = [];
+  const d = glyph(dt, x, y, w, h);
+  const leaves = LEAVES; LEAVES = prev;
+  const e = el('path', { d, class: 'tile', fill: opts.fill ?? (c + '38'), stroke: opts.stroke ?? c }, parent);
   if (unknownT(dt)) ANIM.push([e, dt, x, y, w, h]);
+  if (!opts.noLabels) for (const lf of leaves) {
+    // largest variant of the name that fits the leaf
+    for (const txt of leafNames(lf.t)) {
+      if (!txt) break;
+      const fs = Math.min(lf.h * .5, (lf.w * .92) / (txt.length * .62));
+      if (fs < 5.2 && txt.length > 1) continue;
+      if (fs < 4.2) break;
+      const te = el('text', { x: lf.x, y: lf.y + fs * .36, class: 'leaf', 'font-size': fs.toFixed(1), fill: txt === '?' ? '#5f7088' : col(lf.t) }, parent);
+      te.textContent = txt;
+      break;
+    }
+  }
   return e;
 }
 // A block whose output is itself a type (a statement) is drawn as a hollow
 // MOLD of that type's shape: the shape its proofs/values will have.
 function sortOf(t) { try { const w = whnf(instMV(t)); return w.t === 'sort' ? w.l : null } catch (e) { return null } }
+// One rule for every block, whatever level it lives on: the big shape is its
+// TYPE (what it fits into), the badge is the VALUE's own shape (what it is).
 function outShape(NR) {
-  let lvl = NR && NR.typeF ? sortOf(NR.typeF) : null;
-  // type builders always produce a type, even before their sockets are filled
-  if (lvl === null && NR && NR.node && (NR.node.kind === 'arrow' || NR.node.kind === 'pi')) lvl = 0;
-  if (lvl !== null && NR.term) {
-    const term = safe(() => betaAll(instMV(NR.term)));
-    if (term) {
-      // which rung of the ladder: a statement (in Prop), a data type (in Type), or a sort (a type of types)
-      const kind = term.t === 'sort' ? 'sort' : lvl === 0 ? 'prop' : 'data';
-      return { dt: dtree(term), mold: true, kind, label: { prop: 'statement ', data: 'type ', sort: 'sort ' }[kind] + pp(term) };
-    }
-  }
-  return { dt: dtree(NR && NR.typeF), mold: false, label: NR && NR.typeF ? pp(NR.typeF) : '?' };
+  const label = NR && NR.typeF ? pp(NR.typeF) : '?';
+  let value = null; try { value = NR && NR.term ? betaAll(instMV(NR.term)) : null } catch (e) { }
+  return { dt: dtree(NR && NR.typeF), vdt: value ? dtree(value, 2) : '?', value, label, mold: false };
+}
+function valueBadge(parent, vdt, x, y) {
+  const g = el('g', { class: 'vbadge', transform: `translate(${x},${y})` }, parent);
+  el('rect', { x: -13, y: -13, width: 26, height: 26, rx: 7, class: 'vbadge-bg' }, g);
+  tileEl(g, vdt, 0, 0, Array.isArray(vdt) ? 22 : 16, Array.isArray(vdt) ? 18 : 16);
+  return g;
 }
 // The extractable parts of a block's output (generated projections of
 // single-constructor types, also through definitions like Prime → And).
@@ -169,7 +253,24 @@ function fieldNames(ctorName) {
 }
 // kind: 'prop' (statement) = one inner line · 'data' (data type) = dotted inner
 // line · 'sort' (type of types) = double outline. One rung up = one more ring.
+// Blueprint style: a type is the *plan* of its shape — the outline drawn on
+// grid paper — with a small tag for its rung: P statement, T data type, ★ sort.
+function blueprintEl(parent, dt, x, y, w, h, opts = {}) {
+  const kind = opts.kind || 'prop', empty = opts.fill === '#f8faff';
+  const c = empty ? '#8fb0d4' : (opts.stroke || col(dt));
+  const g = el('g', { class: 'bp bp-' + kind }, parent);
+  const outer = el('path', { d: glyph(dt, x, y, w, h), class: 'tile', fill: 'url(#bpgrid)', stroke: c, 'stroke-width': 1.6, 'stroke-dasharray': empty ? '4 3' : 'none' }, g);
+  if (unknownT(dt)) ANIM.push([outer, dt, x, y, w, h]);
+  if (!opts.noTag) {
+    const tx = x + w / 2 - 1, ty = y - h / 2 + 1, r = Math.max(5.5, Math.min(8, h * .2));
+    el('circle', { cx: tx, cy: ty, r, fill: kind === 'sort' ? '#6b4fa3' : kind === 'data' ? '#8a6a2f' : kind === 'any' ? '#8292a8' : '#2f6db0', stroke: '#fff', 'stroke-width': 1.2, 'pointer-events': 'none' }, g);
+    const t = el('text', { x: tx, y: ty + r * .38, 'text-anchor': 'middle', 'font-size': r * 1.15, 'font-weight': 700, fill: '#fff', 'font-family': 'system-ui', 'pointer-events': 'none' }, g);
+    t.textContent = kind === 'sort' ? '★' : kind === 'data' ? 'T' : kind === 'any' ? '?' : 'P';
+  }
+  return outer;
+}
 function moldEl(parent, dt, x, y, w, h, opts = {}) {
+  if (S.typeStyle !== 'mold') return blueprintEl(parent, dt, x, y, w, h, opts);
   const c = opts.stroke || col(dt), kind = opts.kind || 'prop';
   const g = el('g', { class: 'mold mold-' + kind }, parent);
   const outer = el('path', { d: glyph(dt, x, y, w, h), class: 'tile', fill: opts.fill || '#ffffff', stroke: c, 'stroke-width': 2 }, g);
@@ -179,6 +280,12 @@ function moldEl(parent, dt, x, y, w, h, opts = {}) {
   else ring(.72, { 'stroke-width': 1, opacity: .55 });
   if (unknownT(dt)) ANIM.push([outer, dt, x, y, w, h]);
   return outer;
+}
+function miniBadge(vdt) {
+  const sv = el('svg', { width: 18, height: 18, viewBox: '0 0 18 18', class: 'minibadge' });
+  el('rect', { x: .5, y: .5, width: 17, height: 17, rx: 5, fill: '#fff', stroke: '#c9d3e0' }, sv);
+  el('path', { d: glyph(vdt, 9, 9, 11, 11), fill: col(vdt) + '38', stroke: col(vdt), 'stroke-width': 1, 'stroke-linejoin': 'round' }, sv);
+  return sv;
 }
 function miniGlyph(dt, size = 22, mold = false) {
   if (mold) {
@@ -226,7 +333,7 @@ function ppLong(t, names = [], ind = 0, width = 88) {
 
 // ------------------------------ state ---------------------------------------
 const STORE_KEY = 'shapeblocks.v1';
-const S = { showHints: true, fits: null, hints: null, lib: null, libEdited: false, loadErrors: [], decl: null, store: { works: {}, solved: {} }, scope: 's0', R: null, sel: null, pick: null, views: {}, compat: null, refCache: new Map(), hist: {}, bottom: 'term', revealed: {}, geom: new Map(), search: '' };
+const S = { typeStyle: localStorage.getItem('shapeblocks.typeStyle') || 'blueprint', showHints: true, fits: null, hints: null, lib: null, libEdited: false, loadErrors: [], decl: null, store: { works: {}, solved: {} }, scope: 's0', R: null, sel: null, pick: null, views: {}, compat: null, refCache: new Map(), hist: {}, bottom: 'term', revealed: {}, geom: new Map(), search: '' };
 function saveStore() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify({ lib: S.libEdited ? S.lib : null, works: S.store.works, solved: S.store.solved, decl: S.decl })) } catch (e) { }
 }
@@ -424,7 +531,11 @@ function renderCanvas() {
   applyView();
 }
 function drawNode(gN, n, NR) {
-  const W = nodeWidth(n), H = nodeHeight(n), k = nodeSockets(n);
+  const H = nodeHeight(n), k = nodeSockets(n);
+  // each socket is as wide as the type it shows (types may be long)
+  const sockDt = [], sockW = [];
+  for (let i = 0; i < k; i++) { const Sk = NR && NR.sockets[i]; const dt = Sk && Sk.domF ? dtree(Sk.domF) : '?'; sockDt.push(dt); sockW.push(Math.max(SOCK_W, gsize(dt)[0] + 40)) }
+  const W = Math.max(nodeWidth(n) - k * SOCK_W + sockW.reduce((a, b) => a + b, 0), nodeWidth(n));
   const isLocal = n.kind === 'head' && n.head.l !== undefined;
   const err = NR && (NR.error || NR.overflow);
   const selN = S.sel && S.sel.type === 'node' && S.sel.id === n.id;
@@ -434,30 +545,25 @@ function drawNode(gN, n, NR) {
   const body = el('rect', { class: 'nbody grab', x: 0, y: 0, width: W, height: H, rx: 11, 'data-grab': n.id }, g);
   el('title', {}, body).textContent = NR ? (NR.error || (NR.term ? pp(NR.term) : '')) : '';
   const geo = { x: n.x, y: n.y, w: W, h: H, sockets: [], out: null };
-  const off = (W - k * SOCK_W) / 2;
+  let off = (W - sockW.reduce((a, b) => a + b, 0)) / 2;
   for (let i = 0; i < k; i++) {
     const Sk = NR && NR.sockets[i];
-    const dt = Sk && Sk.domF ? dtree(Sk.domF) : '?';
+    const dt = sockDt[i], sw = sockW[i];
     const [gw, gh] = gsize(dt);
-    const cx = off + SOCK_W * (i + .5), cy = 27;
+    const cx = off + sw / 2, cy = 27; off += sw;
     const filled = !!n.inputs[i];
     const isSel = S.sel && S.sel.type === 'socket' && S.sel.id === n.id && S.sel.slot === i;
     const auto = !filled && Sk && Sk.status === 'auto';
     const cls = `socket ${filled ? 'filled' : auto ? 'auto' : 'empty'}${Sk && Sk.status === 'error' ? ' err' : ''}${isSel ? ' sel' : ''}`;
     const sg = el('g', { class: cls, transform: `translate(${cx},${cy})`, 'data-socket': n.id, 'data-slot': i }, g);
-    el('rect', { class: 'hit', x: -SOCK_W / 2 + 6, y: -26, width: SOCK_W - 12, height: 52 }, sg);
+    el('rect', { class: 'hit', x: -sw / 2 + 6, y: -26, width: sw - 12, height: 52 }, sg);
     const c = col(dt);
-    const takesType = Sk && Sk.domF && sortOf(Sk.domF) !== null;
-    if (takesType) {
-      const srcNR = filled ? S.R.nodes.get(S.scope + '/' + n.inputs[i]) : null;
-      const sshp = srcNR ? outShape(srcNR) : null, sdt = sshp ? sshp.dt : '?statement';
-      const want = sortOf(Sk.domF), skind = sshp ? (sshp.kind || 'prop') : want === 0 ? 'prop' : want === 1 ? 'data' : 'prop';
-      moldEl(sg, sdt, 0, 0, ...gsize(sdt), { fill: filled ? col(sdt) + '22' : '#f8faff', stroke: filled ? col(sdt) : '#93a7c0', kind: skind });
-    } else
     tileEl(sg, dt, 0, 0, gw, gh, { fill: filled ? c + '48' : auto ? c + '1c' : '#f8faff', stroke: filled || auto ? c : '#93a7c0' });
-    const sortLbl = Sk && Sk.domF && sortOf(Sk.domF) !== null ? (sortOf(Sk.domF) === 0 ? 'statement' : sortOf(Sk.domF) === 1 ? 'type' : 'statement') : null;
-    const label = (Sk ? (Sk.name && Sk.name !== '_' && Sk.name !== 'goal' ? Sk.name + (Sk.pinned ? ' := ' : ' : ') : (Sk.pinned ? ':= ' : '')) + (Sk.pinned ? pp(Sk.pinned) : sortLbl ? sortLbl : Sk.domF ? pp(Sk.domF) : '?') : '');
-    const lt = el('text', { class: 'slabel' + (Sk && Sk.status === 'error' ? ' err' : ''), x: cx, y: cy + 33 }, g); lt.textContent = shorten(label, 19);
+    if (filled) { const srcNR = S.R.nodes.get(S.scope + '/' + n.inputs[i]); if (srcNR) valueBadge(sg, outShape(srcNR).vdt, -gw / 2 - 12, -10) }
+    else if (auto && Sk.pinned) valueBadge(sg, dtree(Sk.pinned, 2), -gw / 2 - 12, -10);
+    else if (Sk && Sk.hole && meta(Sk.hole)) valueBadge(sg, '?' + (meta(Sk.hole).name || '') + '#' + Sk.hole, -gw / 2 - 12, -10);
+    const label = (Sk ? (Sk.name && Sk.name !== '_' && Sk.name !== 'goal' ? Sk.name + (Sk.pinned ? ' := ' : ' : ') : (Sk.pinned ? ':= ' : '')) + (Sk.pinned ? pp(Sk.pinned) : Sk.domF ? pp(Sk.domF) : '?') : '');
+    const lt = el('text', { class: 'slabel' + (Sk && Sk.status === 'error' ? ' err' : ''), x: cx, y: cy + 33 }, g); lt.textContent = shorten(label, Math.floor(sw / 7));
     el('title', {}, sg).textContent = label + (Sk && Sk.msg ? '\n\n' + Sk.msg : '') + (filled ? '\n(drag to detach)' : auto ? '\n(filled in automatically: the rest of the graph forces this value)' : '\n(click for suggestions)');
     geo.sockets.push({ x: n.x + cx, y: n.y + cy, w: gw, h: gh });
   }
@@ -492,9 +598,10 @@ function drawNode(gN, n, NR) {
     const oy = H + oh / 2 - 8;
     const og = el('g', { class: 'out' + (shp.mold ? ' is-mold' : ''), 'data-out': n.id, transform: `translate(${W / 2},${oy})` }, g);
     el('rect', { x: -ow / 2 - 6, y: -oh / 2 - 4, width: ow + 12, height: oh + 8, fill: 'transparent' }, og);
-    const t = shp.mold ? moldEl(og, dt, 0, 0, ow, oh, { kind: shp.kind }) : tileEl(og, dt, 0, 0, ow, oh);
+    const t = tileEl(og, dt, 0, 0, ow, oh);
+    valueBadge(og, shp.vdt, -ow / 2 - 17, 8);
     if (S.pick === n.id) { t.setAttribute('stroke-width', 3.2); t.setAttribute('stroke', '#2d5e96') }
-    el('title', {}, og).textContent = shp.label + (shp.mold ? { prop: '\n(a statement: hollow = the type itself, solid = a proof of it)', data: '\n(a data type: hollow = the type itself, solid = a value of it)', sort: '\n(a sort: a type of types; double ring = one level higher)' }[shp.kind] : '') + '\n(drag into a socket)';
+    el('title', {}, og).textContent = (shp.value ? shorten(pp(shp.value), 120) + '\n  : ' : '') + shp.label + '\n(badge = the value · shape = its type · drag into a socket)';
     const ol = el('text', { class: 'olabel', x: W / 2, y: oy + oh / 2 + 14 }, g); ol.textContent = shorten(shp.label, 44);
     geo.out = { x: n.x + W / 2, y: n.y + oy, w: ow, h: oh };
     // part handles: drag one to use just that part of the output
@@ -540,7 +647,7 @@ function renderWires() {
     const a = S.geom.get(src), b = S.geom.get(n.id);
     if (!a || !a.out || !b || !b.sockets[i]) return;
     const SN = S.R.nodes.get(S.scope + '/' + src), Sk = S.R.nodes.get(S.scope + '/' + n.id)?.sockets[i];
-    const attrs = { d: wirePath(a.out, b.sockets[i]), class: 'wire' + (Sk && Sk.status === 'error' ? ' err' : ''), stroke: col(outShape(SN).dt) };
+    const attrs = { d: wirePath(a.out, b.sockets[i]), class: 'wire' + (Sk && Sk.status === 'error' ? ' err' : ''), stroke: col(dtree(SN?.typeF)) };
     const p = el('path', attrs, gW);
     if (n.kind === 'lam' || n.kind === 'pi') p.setAttribute('stroke-dasharray', '5 4');
     if (focus.has(src) || focus.has(n.id)) {
@@ -691,7 +798,7 @@ function socketAt(p) {
   let best = null, dist = Infinity;
   for (const [id, g] of S.geom) g.sockets.forEach((s, i) => {
     const dx = Math.abs(p.x - s.x), dy = Math.abs(p.y - s.y);
-    if (dx <= SOCK_W / 2 && dy <= s.h / 2 + 18 && dx + dy < dist) { best = { id, slot: i }; dist = dx + dy }
+    if (dx <= Math.max(SOCK_W, s.w + 40) / 2 && dy <= s.h / 2 + 18 && dx + dy < dist) { best = { id, slot: i }; dist = dx + dy }
   });
   return best;
 }
@@ -997,24 +1104,24 @@ function renderPalette() {
   if (!S.R || !d) { box.append(h('p', { class: 'card' }, 'Open a theorem or definition to build with blocks.')); return }
   const q = S.search.toLowerCase();
   const match = s => !q || s.toLowerCase().includes(q);
-  const item = (it, label, typ, dt, cls = '', mold = false) => h('div', { class: 'item ' + cls, title: typ, onpointerdown: e => startPaletteDrag({ ...it, label }, e) }, miniGlyph(dt, 22, mold), h('div', { class: 'tx' }, h('span', { class: 'nm' }, label), typ ? h('span', { class: 'ty' }, typ) : null));
+  const item = (it, label, typ, dt, cls = '', mold = false, self = null) => h('div', { class: 'item ' + cls, title: typ, onpointerdown: e => startPaletteDrag({ ...it, label }, e) }, self ? miniBadge(self) : null, miniGlyph(dt, 22, mold), h('div', { class: 'tx' }, h('span', { class: 'nm' }, label), typ ? h('span', { class: 'ty' }, typ) : null));
   // context
   const scR = S.R.scopes.get(S.scope);
   if (scR) {
     const g = h('div', { class: 'group' }, h('h3', {}, 'In scope'));
-    for (const id of scR.ctx) { const L = local(id), key = S.R.localKey.get(id); if (!key || !match(L.name)) continue; const ty = betaAll(instMV(L.type)); g.append(item({ kind: 'local', ref: { l: key } }, L.name, pp(ty), dtree(ty), 'local')) }
+    for (const id of scR.ctx) { const L = local(id), key = S.R.localKey.get(id); if (!key || !match(L.name)) continue; const ty = betaAll(instMV(L.type)); g.append(item({ kind: 'local', ref: { l: key } }, L.name, pp(ty), dtree(ty, 2), 'local', false, L.name)) }
     if (g.children.length > 1) box.append(g);
   }
   const bg = h('div', { class: 'group' }, h('h3', {}, 'Builders'));
-  [[{ kind: 'lam' }, 'function  fun x ↦ …', 'a function = a proof of A → B (opens a scope)', ['λ', '?', '?']], [{ kind: 'pi' }, 'type  (x : A) → B', 'builds the TYPE (statement), not a function', ['Π', '?', '?']], [{ kind: 'arrow' }, 'type  A → B', 'builds the TYPE (statement), not a function', ['Π', '?', '?']], [{ kind: 'sort', ref: { s: 0 } }, 'Prop', 'the sort of statements (a type of types)', 'Prop'], [{ kind: 'sort', ref: { s: 1 } }, 'Type', 'the sort of data types (a type of types)', 'Type']]
-    .forEach(([it, l, ty, dt]) => { if (match(l)) bg.append(item(it, l, ty, dt, '', it.kind === 'sort' ? 'sort' : false)) });
+  [[{ kind: 'lam' }, 'function  fun x ↦ …', 'a function = a proof of A → B (opens a scope)', ['λ', '?', '?']], [{ kind: 'pi' }, 'type  (x : A) → B', 'builds a type (whose type is Prop/Type)', ['Π', '?', '?']], [{ kind: 'arrow' }, 'type  A → B', 'builds a type (whose type is Prop/Type)', ['Π', '?', '?']], [{ kind: 'sort', ref: { s: 0 } }, 'Prop', 'the type of propositions', 'Prop'], [{ kind: 'sort', ref: { s: 1 } }, 'Type', 'the type of data types', 'Type']]
+    .forEach(([it, l, ty, dt]) => { if (match(l)) bg.append(item(it, l, ty, it.kind === 'sort' ? 'Type' : dt)) });
   if (bg.children.length > 1) box.append(bg);
   const groups = [['Types', x => x.kind === 'ind'], ['Constructors', x => x.kind === 'ctor'], ['Definitions', x => x.kind === 'def' && !x.generated], ['Theorems', x => x.kind === 'thm' || x.kind === 'axiom'], ['Eliminators', x => x.kind === 'rec' || x.generated]];
   for (const [title, f] of groups) {
     const g = h('div', { class: 'group' }, h('h3', {}, title));
     const ds = ENV.list.filter(x => f(x) && declAllowed(x, d) && match(dispName(x.name)));
     if (title === 'Theorems') ds.reverse();
-    for (const x of ds) { const rt = resultType(x.type), lv = sortOf(rt); g.append(item({ kind: 'const', ref: { c: x.name } }, dispName(x.name), pp(x.type), lv !== null ? dispName(x.name) : dtree(rt), '', lv === null ? false : lv === 0 ? 'prop' : 'data')) }
+    for (const x of ds) g.append(item({ kind: 'const', ref: { c: x.name } }, dispName(x.name), pp(x.type), dtree(x.type, 2), '', false, dispName(x.name)));
     if (ds.length) box.append(g);
   }
 }
