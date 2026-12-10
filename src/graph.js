@@ -102,7 +102,12 @@ function countExplicit(ty, ctx) {
   }
   return k;
 }
-function declAllowed(d, cur) { return d && !d.provisional && (!cur || d.index < cur.index) }
+function declAllowed(d, cur) {
+  if (!d || d.provisional) return false;
+  // a user's own version of a definition is only visible inside its equivalence proofs
+  if (d.synthetic && !(cur && cur.synthetic && cur.equivOf === d.equivOf)) return false;
+  return !cur || d.index < cur.index;
+}
 
 function elabWork(work) {
   resetState(); DEFEQ_FUEL = 0;

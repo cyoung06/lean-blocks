@@ -359,6 +359,91 @@ function applyLibrary() {
   renderLevels();
   return r.errors;
 }
+// ---------------- definition equivalence ----------------
+// A definition is only "built" if it means the same as the library's:
+// either definitionally equal (checked by computation), or proven equal.
+function isUserDef(d) { return d && d.kind === 'def' && d.value && !d.generated && !d.synthetic }
+function defEquivalent(d, term) {
+  if (!d.value || !term || term.mv) return null;
+  DEFEQ_FUEL = 400000 - 80000;
+  try { return isDefEq(term, d.value) } catch (e) { return false }
+}
+// ---- test cases: run both definitions on generated inputs and compare ----
+// Inputs come from the constructors of each argument's type (nothing built in).
+function enumValues(ty, depth) {
+  let w; try { w = whnf(ty) } catch (e) { return null }
+  const hd = getAppFn(w), ind = hd.t === 'const' ? ENV.get(hd.n) : null;
+  if (!ind || ind.kind !== 'ind' || ind.level === 0 || ind.nindices) return null;
+  const params = getAppArgs(w), out = [], seen = new Set();
+  const build = (d) => {
+    const res = [];
+    for (const cn of ind.ctors) {
+      const c = ENV.get(cn); let ct = c.type;
+      for (const p of params) { const pw = ct.t === 'pi' ? ct : whnf(ct); ct = instantiate(pw.body, p) }
+      // fields: each must be enumerable and not depend on earlier fields
+      let combos = [[]], ok = true, cur = ct;
+      for (let i = 0; i < c.nfields; i++) {
+        const cw = cur.t === 'pi' ? cur : whnf(cur);
+        if (cw.body.lb) { ok = false; break }
+        if (d === 0) { ok = false; break }
+        const vals = enumValues(cw.dom, d - 1);
+        if (!vals || !vals.length) { ok = false; break }
+        combos = combos.flatMap(cb => vals.map(v => [...cb, v])).slice(0, 12);
+        cur = cw.body;
+      }
+      if (ok) for (const cb of combos) res.push(mkApps(Const(cn), [...params, ...cb]));
+    }
+    return res;
+  };
+  for (const v of build(depth)) { const k = termKey(v); if (!seen.has(k)) { seen.add(k); out.push(v) } }
+  return out.slice(0, 6);
+}
+// full evaluation to constructors; throws if stuck or too big
+function evalData(t) {
+  let size = 0;
+  const nf = x => {
+    if (++size > 4000) throw new Error('too big');
+    const w = whnf(x), f = getAppFn(w), as = getAppArgs(w);
+    const c = f.t === 'const' ? ENV.get(f.n) : null;
+    if (!c || c.kind !== 'ctor') throw new Error('stuck');
+    return mkApps(f, [...as.slice(0, c.nparams), ...as.slice(c.nparams).map(nf)]);
+  };
+  return nf(t);
+}
+// compact printing: a chain of one unary constructor reads as `succ³ zero`
+function ppValue(t) {
+  const f = getAppFn(t), as = getAppArgs(t);
+  const c = f.t === 'const' ? ENV.get(f.n) : null;
+  if (c && c.kind === 'ctor' && c.nfields === 1) {
+    let n = 0, x = t;
+    while (getAppFn(x).t === 'const' && getAppFn(x).n === f.n) { n++; x = getAppArgs(x).at(-1) }
+    if (n > 1) return `${dispName(f.n)}${String(n).split('').map(ch => '⁰¹²³⁴⁵⁶⁷⁸⁹'[ch]).join('')} ${ppValue(x)}`;
+  }
+  return pp(t);
+}
+function runTests(d, term) {
+  const xs = []; let ty = d.type;
+  const argTys = [];
+  while (true) { let w; try { w = ty.t === 'pi' ? ty : whnf(ty) } catch (e) { break } if (w.t !== 'pi') break; if (w.body.lb) return { untestable: 'an argument type depends on an earlier argument' }; argTys.push(w.dom); ty = w.body }
+  let level = null; try { level = ensureSort(inferType(ty)) } catch (e) { }
+  if (level === 0 || level === null || sortOf(ty) !== null) return { untestable: 'it produces a statement or a type, which cannot be run' };
+  if (enumValues(ty, 1) === null) return { untestable: 'its result is not a data type built from constructors' };
+  const pools = argTys.map(t => enumValues(t, 4));
+  if (pools.some(p => !p || !p.length)) return { untestable: 'some argument type has no constructor-built values to try' };
+  let combos = [[]];
+  for (const p of pools) combos = combos.flatMap(cb => p.map(v => [...cb, v]));
+  combos.sort((a, b) => a.reduce((s, v) => s + termKey(v).length, 0) - b.reduce((s, v) => s + termKey(v).length, 0));
+  combos = combos.slice(0, 30);
+  const rows = [];
+  for (const args of combos) {
+    let mine = null, want = null, err = null;
+    DEFEQ_FUEL = 0;
+    try { want = evalData(mkApps(Const(d.name), args)) } catch (e) { err = 'library version could not be evaluated' }
+    try { mine = evalData(mkApps(term, args)) } catch (e) { err = err || 'your version got stuck (it does not compute to a value)' }
+    rows.push({ args, mine, want, err, ok: !err && termKey(mine) === termKey(want) });
+  }
+  return { rows, passed: rows.filter(r => r.ok).length, total: rows.length };
+}
 function defaultDecl() {
   const ws = ENV.list.filter(d => isWorkspaceDecl(d) && d.src?.file === 'puzzle.lean');
   return (ws.find(d => /infinitelyManyPrimes$/.test(d.name)) || ws.at(-1) || ENV.list.find(isWorkspaceDecl) || ENV.list[0])?.name;
@@ -388,7 +473,14 @@ function refresh(fit) {
     if (hst.last !== js) { hst.stack.push(hst.last); if (hst.stack.length > 100) hst.stack.shift(); hst.last = js }
   }
   S.R = elabWork(w);
-  if (S.R.complete && editable() && !S.store.solved[d.name]) { S.store.solved[d.name] = true; toast('✓ Proved, and the kernel agrees.', 'good'); renderLevels() }
+  S.R.equiv = null; S.R.tests = null;
+  if (S.R.complete && editable() && isUserDef(d)) {
+    S.R.equiv = defEquivalent(d, S.R.term);
+    if (S.R.equiv !== true) { try { S.R.tests = runTests(d, S.R.term) } catch (e) { S.R.tests = { untestable: 'tests could not run' } } }
+  }
+  const testsPass = t => t && t.total > 0 && t.passed === t.total;
+  const doneNow = S.R.complete && editable() && (!isUserDef(d) || S.R.equiv === true || testsPass(S.R.tests));
+  if (doneNow && !S.store.solved[d.name]) { S.store.solved[d.name] = true; setTimeout(() => celebrate(d), 60); toast(isUserDef(d) ? (S.R.equiv === true ? '✓ Built: same as the library definition.' : `✓ Built: all ${S.R.tests.total} test cases match the library definition.`) : '✓ Proved, and the kernel agrees.', 'good'); renderLevels() }
   const fresh = !S.views[viewKey()];
   renderAll();
   if (fit || fresh) fitView();
@@ -438,7 +530,36 @@ function applyHints() {
     document.querySelector(`#nodes [data-out="${src}"]`)?.classList.add('hint-src');
   }
 }
-function renderAll() { renderHeader(); renderCrumbs(); renderModes(); renderCanvas(); renderInspector(); renderBottom(); renderPalette(); renderLevelsSel() }
+// ---------------- Solved! ----------------
+function puzzleDecls() { return ENV.list.filter(x => isWorkspaceDecl(x) && x.src?.file === 'puzzle.lean') }
+function nextUnsolved(after) {
+  const ds = puzzleDecls(), i = ds.findIndex(x => x.name === after);
+  return [...ds.slice(i + 1), ...ds.slice(0, Math.max(0, i))].find(x => !S.store.solved[x.name]);
+}
+function celebrate(d) {
+  const box = $('solved'); if (!box) return;
+  const w = curWork(); let blocks = 0, wires = 0;
+  for (const sc of Object.values(w.scopes)) for (const n of sc.nodes) { if (n.kind !== 'goal' && !(n.kind === 'head' && n.head.l !== undefined)) blocks++; wires += n.inputs.filter(Boolean).length }
+  const how = isUserDef(d) ? (S.R.equiv === true ? 'same as the library definition, by computation' : `all ${S.R.tests?.total || 0} test cases match the library`) : 'proof checked by the kernel';
+  const nxt = nextUnsolved(d.name), ds = puzzleDecls(), done = ds.filter(x => S.store.solved[x.name]).length;
+  box.replaceChildren(
+    h('div', { class: 'confetti' }, ...Array.from({ length: 70 }, (_, i) => h('i', { style: `left:${Math.random() * 100}%;background:${pal[i % pal.length]};animation-delay:${(Math.random() * .6).toFixed(2)}s;animation-duration:${(1.6 + Math.random() * 1.4).toFixed(2)}s;transform:rotate(${Math.random() * 360}deg);${i % 3 ? '' : 'border-radius:50%;'}` }))),
+    h('div', { class: 'card-solved' },
+      h('div', { class: 'big' }, 'Solved!'),
+      h('div', { class: 'what' }, dispName(d.name)),
+      h('div', { class: 'how' }, '✓ ' + how),
+      h('div', { class: 'stats' }, `${blocks} block${blocks === 1 ? '' : 's'} · ${wires} wire${wires === 1 ? '' : 's'} · ★ ${done}/${ds.length} solved`),
+      h('div', { class: 'row', style: 'justify-content:center;margin-top:14px' },
+        h('button', { onclick: () => { box.hidden = true } }, 'Stay here'),
+        nxt ? h('button', { class: 'primary', onclick: () => { box.hidden = true; openDecl(nxt.name) } }, 'Next: ' + dispName(nxt.name) + ' →') : h('span', { class: 'ok' }, 'Everything solved! 🎉'))));
+  box.hidden = false;
+}
+function renderProgress() {
+  const el_ = $('progress'); if (!el_) return;
+  const ds = puzzleDecls(), done = ds.filter(x => S.store.solved[x.name]).length;
+  el_.textContent = `★ ${done}/${ds.length} solved`;
+}
+function renderAll() { renderProgress(); renderHeader(); renderCrumbs(); renderModes(); renderCanvas(); renderInspector(); renderBottom(); renderPalette(); renderLevelsSel() }
 
 // ------------------------------ header / levels -----------------------------
 function renderHeader() {
@@ -448,7 +569,13 @@ function renderHeader() {
   st.className = 'pill';
   if (!S.R) { st.textContent = d ? ({ ind: 'inductive type', ctor: 'constructor', rec: 'recursor', axiom: 'axiom' }[d.kind] || d.kind) : ''; return }
   const R = S.R;
-  if (R.complete) { st.textContent = modeOf() === 'reference' ? '✓ reference · kernel-checked' : '✓ proved · kernel-checked'; st.classList.add('good') }
+  const T = R.tests;
+  if (R.complete && isUserDef(d) && editable() && R.equiv !== true) {
+    if (T && T.total && T.passed === T.total) { st.textContent = `✓ all ${T.total} tests pass`; st.classList.add('good') }
+    else if (T && T.total) { st.textContent = `${T.passed}/${T.total} tests pass`; st.classList.add('bad') }
+    else { st.textContent = 'differs from the library definition'; st.classList.add('warn') }
+  }
+  else if (R.complete) { st.textContent = modeOf() === 'reference' ? '✓ reference · kernel-checked' : isUserDef(d) ? '✓ same as the library definition' : '✓ proved · kernel-checked'; st.classList.add('good') }
   else if (R.reachErrors.length || R.nodeErrors.length) { st.textContent = (R.reachErrors.length + R.nodeErrors.length) + ' problem(s)'; st.classList.add('bad') }
   else if (R.openHoles.length) { st.textContent = R.openHoles.length + ' open socket' + (R.openHoles.length > 1 ? 's' : ''); st.classList.add('warn') }
   else if (R.kernel && !R.kernel.ok) { st.textContent = 'kernel rejected'; st.classList.add('bad') }
@@ -1149,7 +1276,18 @@ function renderInspector() {
   } else box.append(h('div', { class: 'card' }, h('p', {}, editable() ? 'Click an empty socket to see what fits it. Drag outputs (the shapes under blocks) into sockets.' : 'Reference view is read-only. Double-click fun blocks to look inside.')));
   // status
   const st = h('div', { class: 'card' }, h('h2', {}, 'Status'));
-  if (R.complete) st.append(h('p', { class: 'ok' }, '✓ Complete. The kernel re-checked the whole term.'));
+  if (R.complete && isUserDef(d) && editable()) {
+    if (R.equiv === true) st.append(h('p', { class: 'ok' }, '✓ Same as the library definition: equal by computation (kernel-checked).'));
+    else if (R.tests && R.tests.untestable) st.append(h('p', {}, `Not the same as the library definition by computation, and it cannot be tested: ${R.tests.untestable}. Only an exact match counts here.`));
+    else if (R.tests) {
+      const T = R.tests;
+      st.append(h('p', { class: T.passed === T.total ? 'ok' : '' }, T.passed === T.total ? `✓ All ${T.total} test cases match the library definition.` : `${T.passed} of ${T.total} test cases match the library definition.`));
+      const tbl = h('div', { class: 'tests' });
+      const rows = [...T.rows.filter(r => !r.ok), ...T.rows.filter(r => r.ok)].slice(0, 12);
+      for (const r of rows) tbl.append(h('div', { class: 'trow ' + (r.ok ? 'pass' : 'fail') }, h('span', { class: 'tmark' }, r.ok ? '✓' : '✗'), h('span', { class: 'targs' }, dispName(d.name) + ' ' + r.args.map(a => { const v = ppValue(a); return v.includes(' ') ? '(' + v + ')' : v }).join(' ')), h('span', { class: 'tval' }, r.err ? r.err : r.ok ? '= ' + ppValue(r.mine) : `gives ${ppValue(r.mine)}, expected ${ppValue(r.want)}`)));
+      st.append(tbl);
+    }
+  } else if (R.complete) st.append(h('p', { class: 'ok' }, '✓ Complete. The kernel re-checked the whole term.'));
   for (const e of R.reachErrors) st.append(h('div', { class: 'err', style: 'cursor:pointer', onclick: () => jump(e.scope, e.node, e.slot) }, e.msg));
   for (const NR of R.nodeErrors) st.append(h('div', { class: 'err', style: 'cursor:pointer', onclick: () => jump(NR.scope, NR.node.id) }, nodeTitle(NR.node) + ': ' + (NR.error || 'too many arguments')));
   if (R.kernel && !R.kernel.ok) st.append(h('div', { class: 'err' }, 'Kernel: ' + R.kernel.msg));
